@@ -111,7 +111,6 @@ const sidePanel = $("side-panel");
 const drawerHandle = $<HTMLButtonElement>("drawer-handle");
 const drawerReopen = $<HTMLButtonElement>("drawer-reopen");
 const freecamHelp = $("freecam-help");
-const freecamSpeed = $("freecam-speed");
 const freecamExit = $<HTMLButtonElement>("freecam-exit");
 const coordinatorCard = $("coordinator-card");
 const coordName = $("coord-name");
@@ -192,6 +191,10 @@ const world = new HuntWorld(canvas, overlay, {
     btnFree.setAttribute("aria-pressed", String(mode === "fly"));
     freecamHelp.hidden = mode !== "fly";
     appRoot.classList.toggle("mode-fly", mode === "fly");
+    if (mode === "fly" && window.innerWidth < 900) {
+      // Give the touch camera the full canvas on phones.
+      setDrawerOpen(false);
+    }
     if (mode === "auto") {
       cameraHint.textContent = "Drag to orbit · scroll to zoom";
     } else if (mode === "overview") {
@@ -199,7 +202,10 @@ const world = new HuntWorld(canvas, overlay, {
     } else if (mode === "focus") {
       cameraHint.textContent = label;
     } else if (mode === "fly") {
-      cameraHint.textContent = "Free cam · WASD fly · drag to look · Esc to exit";
+      const touch = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 860;
+      cameraHint.textContent = touch
+        ? "Free cam · 1 finger rotate · 2 fingers pan · pinch zoom"
+        : "Free cam · drag rotate · right-drag pan · wheel zoom · Esc to exit";
     } else {
       cameraHint.textContent = "Free orbit · Auto tour resumes the director";
     }
@@ -207,9 +213,6 @@ const world = new HuntWorld(canvas, overlay, {
   },
   onSelectSite(site) {
     openInspector(site);
-  },
-  onFreeCamSpeed(speed) {
-    freecamSpeed.textContent = String(speed);
   },
 }, { lite: liteMode });
 

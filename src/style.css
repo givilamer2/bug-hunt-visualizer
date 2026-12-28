@@ -1860,3 +1860,75 @@ button {
     padding: 6px 8px 7px 9px;
   }
 }
+
+/* Mobile-friendly free cam touch hints */
+.freecam-touch-hint {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.freecam-touch-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: 5px;
+  background: rgba(186, 210, 255, 0.14);
+  border: 1px solid rgba(186, 210, 255, 0.24);
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+@media (pointer: coarse) {
+  .freecam-desktop-hint {
+    display: none !important;
+  }
+
+  .freecam-touch-hint {
+    display: inline-flex;
+  }
+
+  .freecam-help {
+    gap: 6px 12px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 860px) {
+  .freecam-desktop-hint {
+    display: none !important;
+  }
+
+  .freecam-touch-hint {
+    display: inline-flex;
+  }
+
+  .freecam-help {
+    bottom: 16px;
+    max-width: calc(100vw - 24px);
+    padding: 7px 10px;
+    gap: 6px 10px;
+  }
+
+  #app:not(.panel-collapsed) .freecam-help {
+    bottom: calc(38vh + 24px);
+  }
+
+  #app.panel-collapsed .freecam-help {
+    bottom: 16px;
+  }
+
+  .freecam-exit {
+    padding: 5px 8px;
+    font-size: 10px;
+  }
+
+  .freecam-exit kbd {
+    display: none;
+  }
+}

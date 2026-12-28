@@ -20,10 +20,12 @@ hunter making the latest move. Drag to orbit, scroll to zoom, click a hunter in
 the roster to follow it, click a finding on the map to open its tracker card,
 or use **Overview** for the full island. Pull the hunters drawer down (drag its
 top handle, click it, or press `H`) to hide the panel for an unobstructed view;
-the **Hunters** pill restores it. **Free cam** (`F`) is a true free-fly camera:
-`WASD` fly, `Q`/`E` down/up, `Shift` boost, drag to look, scroll to change
-speed, `Esc` exits. Add `?lite=1` to disable bloom and render at 1x pixel ratio
-on slow GPUs.
+the **Hunters** pill restores it. **Free cam** (`F`) works on desktop and touch:
+on mobile use one finger to rotate, two fingers to pan and pinch to zoom (the
+drawer collapses automatically for a full-screen view); on desktop drag to
+rotate, right-drag to pan, scroll to zoom, or still fly with `WASD` / `Q` `E` /
+`Shift`; `Esc` or **Exit** leaves free cam. Add `?lite=1` to disable bloom and
+render at 1x pixel ratio on slow GPUs.
 
 ## How it works
 
