@@ -7,9 +7,9 @@ turns each move into a visible hunting action on a procedural world.
 - **Scouting** — a hunter reads, probes, or searches; the craft scans the terrain under its beam.
 - **Hunting** — a hunter runs a PoC, updates the tracker, or works a lead; the craft tightens its beam and digs in.
 - **Coordinator centrepiece** — the Bug Bounty Coordinator is the central armillary construct at plaza centre, showing its live phase, current action, and recent message.
-- **Council orbs** — when a genuinely promising finding is under council review (or becomes claimable), two energy orbs materialise and orbit the coordinator: blue for Gemini and white for Astra. While a hunter executes the council process, the coordinator sends small Gemini/Astra energy motes to that hunter.
+- **Council orbs** — when a genuinely promising finding is under council review (or becomes claimable), two energy orbs materialise and orbit the coordinator: blue for Gemini and white for Astra. While a hunter executes the council process, each rotating orb dispenses its own energy mote to that hunter. Ordinary coordinator↔hunter talk draws a thin telepathic link between them while chat bubbles communicate.
 - **Hunting zones** — each sector is a soft coloured ground region (no hard outlines) with its real domain label painted flat on the terrain (Chrome Extensions, Workspace & Web, Cloud OSS & DevTools, AI & Cloud Docs, Android, etc.), derived from the hunter's lane and live target.
-- **Thoughts & chat bubbles** — the focused hunter's latest reasoning floats above its head as a single thought bubble; handoffs and coordinator messages appear one at a time as chat bubbles with travelling energy. Routine activity stays in 3D effects, not callout cards, to keep the view uncluttered.
+- **Thoughts & chat bubbles** — the focused hunter's latest reasoning floats above its head as a single full-text thought bubble; handoffs and coordinator messages appear one at a time as full-text chat bubbles alongside a thin telepathic link. Routine activity stays in 3D effects, not callout cards, to keep the view uncluttered.
 - **Track record** — every hunter row shows its live tracker record (findings, wins, dead ends, success rate, USD).
 - **Dead ends** — failed probes and confirmed non-claimable findings leave red crossed markers, smoke, and a shockwave.
 - **Claimable / submitted** — findings are golden bugs or pale monoliths.
@@ -21,11 +21,11 @@ the roster to follow it, click a finding on the map to open its tracker card,
 or use **Overview** for the full island. Pull the hunters drawer down (drag its
 top handle, click it, or press `H`) to hide the panel for an unobstructed view;
 the **Hunters** pill restores it. **Free cam** (`F`) works on desktop and touch:
-on mobile use one finger to rotate, two fingers to pan and pinch to zoom (the
-drawer collapses automatically for a full-screen view); on desktop drag to
-rotate, right-drag to pan, scroll to zoom, or still fly with `WASD` / `Q` `E` /
-`Shift`; `Esc` or **Exit** leaves free cam. Add `?lite=1` to disable bloom and
-render at 1x pixel ratio on slow GPUs.
+on mobile one finger drags to pan and two fingers zoom + rotate (pinch and
+twist/drag; the drawer collapses automatically for a full-screen view); on
+desktop drag rotates, right-drag pans, scroll zooms, and `WASD` / `Q` `E` /
+`Shift` still fly; `Esc` or **Exit** leaves free cam. Add `?lite=1` to disable
+bloom and render at 1x pixel ratio on slow GPUs.
 
 ## How it works
 

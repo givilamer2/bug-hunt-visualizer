@@ -204,7 +204,7 @@ const world = new HuntWorld(canvas, overlay, {
     } else if (mode === "fly") {
       const touch = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 860;
       cameraHint.textContent = touch
-        ? "Free cam · 1 finger rotate · 2 fingers pan · pinch zoom"
+        ? "Free cam · 1 finger pan · 2 fingers zoom + rotate"
         : "Free cam · drag rotate · right-drag pan · wheel zoom · Esc to exit";
     } else {
       cameraHint.textContent = "Free orbit · Auto tour resumes the director";

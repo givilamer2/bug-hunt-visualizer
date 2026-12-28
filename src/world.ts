@@ -601,6 +601,90 @@ class EnergyOrbEffect implements Effect {
   }
 }
 
+class TelepathicLinkEffect implements Effect {
+  object: THREE.Line;
+  private geometry: THREE.BufferGeometry;
+  private material: THREE.LineBasicMaterial;
+  private positions: Float32Array;
+  private segments = 30;
+  private elapsed = 0;
+  private duration: number;
+  private getFrom: () => THREE.Vector3;
+  private getTo: () => THREE.Vector3;
+  private phase: number;
+
+  constructor(
+    color: THREE.ColorRepresentation,
+    getFrom: () => THREE.Vector3,
+    getTo: () => THREE.Vector3,
+    { duration = 3.4 }: { duration?: number } = {},
+  ) {
+    this.getFrom = getFrom;
+    this.getTo = getTo;
+    this.duration = duration;
+    this.phase = Math.random() * Math.PI * 2;
+    this.positions = new Float32Array((this.segments + 1) * 3);
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute(
+      "position",
+      new THREE.BufferAttribute(this.positions, 3),
+    );
+    this.material = new THREE.LineBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.object = new THREE.Line(this.geometry, this.material);
+    this.object.frustumCulled = false;
+    this.updatePoints(0);
+  }
+
+  private updatePoints(time: number): void {
+    const from = this.getFrom();
+    const to = this.getTo();
+    const mid = from.clone().add(to).multiplyScalar(0.5);
+    const lift = Math.min(5.5, from.distanceTo(to) * 0.16);
+    mid.y += lift;
+    const sideways = new THREE.Vector3(to.z - from.z, 0, from.x - to.x);
+    if (sideways.lengthSq() > 0.001) sideways.normalize().multiplyScalar(0.6);
+    const control = mid.add(sideways);
+    for (let i = 0; i <= this.segments; i += 1) {
+      const t = i / this.segments;
+      const oneMinus = 1 - t;
+      const wave = Math.sin(t * Math.PI) * Math.sin(time * 5.5 + this.phase) * 0.18;
+      const x = oneMinus * oneMinus * from.x + 2 * oneMinus * t * control.x + t * t * to.x;
+      const y =
+        oneMinus * oneMinus * from.y +
+        2 * oneMinus * t * control.y +
+        t * t * to.y +
+        wave;
+      const z = oneMinus * oneMinus * from.z + 2 * oneMinus * t * control.z + t * t * to.z;
+      this.positions[i * 3] = x;
+      this.positions[i * 3 + 1] = y;
+      this.positions[i * 3 + 2] = z;
+    }
+    (this.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  update(dt: number, time: number): boolean {
+    this.elapsed += dt;
+    const t = clamp(this.elapsed / this.duration, 0, 1);
+    this.updatePoints(time);
+    const fadeIn = clamp(t / 0.12, 0, 1);
+    const fadeOut = clamp((1 - t) / 0.22, 0, 1);
+    const shimmer = 0.72 + 0.2 * Math.sin(time * 7.2 + this.phase);
+    this.material.opacity = fadeIn * fadeOut * shimmer;
+    return t < 1;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.material.dispose();
+  }
+}
+
 interface HunterEntityInit {
   scene: THREE.Scene;
   overlay: HTMLElement;
@@ -1336,6 +1420,7 @@ export class HuntWorld {
   private coordinatorData: Hunter | null = null;
   private coordinatorActivity = 0;
   private orbEmitTimer = 0;
+  private orbEmitFlash = 0;
   private zoneRoot: THREE.Group | null = null;
   private zoneViews: ZoneView[] = [];
   private zoneSignature = "";
@@ -1397,8 +1482,9 @@ export class HuntWorld {
   private flyLooking = false;
   private flyPanning = false;
   private flyLast = { x: 0, y: 0 };
-  private flyPointers = new Map<number, { x: number; y: number }>();
+  private flyPointers = new Map<number, { x: number; y: number; type: string }>();
   private flyPinchDist = 0;
+  private flyPinchAngle = 0;
   private flyPinchMid = { x: 0, y: 0 };
   private keys = new Set<string>();
   private _flyForward = new THREE.Vector3();
@@ -3003,16 +3089,25 @@ export class HuntWorld {
     requestAnimationFrame(() => element.classList.add("show"));
   }
 
+  private councilOrbPosition(index: number): THREE.Vector3 {
+    const orb = this.councilOrbs[index];
+    if (!orb) return this.councilCrystalPosition.clone();
+    return orb.group.getWorldPosition(new THREE.Vector3());
+  }
+
   private emitCouncilEnergyTo(target: THREE.Vector3): void {
-    const origin = this.councilCrystalPosition.clone();
     const ground = new THREE.Vector3(target.x, terrainHeight(target.x, target.z) + 0.12, target.z);
     const arrive = () => {
       this.addEffect(
         new RippleEffect(this.ringGeometry, "#c9d8ff", ground, { maxScale: 4.4, duration: 0.95, count: 1, opacity: 0.55 }),
       );
     };
+    // Each rotating council orb dispenses its own energy to the hunter.
+    const geminiOrigin = this.councilOrbPosition(0);
+    const astraOrigin = this.councilOrbPosition(1);
+    this.orbEmitFlash = 1;
     this.addEffect(
-      new EnergyOrbEffect(this.glowTexture, COUNCIL_GEMINI_COLOR, origin, target, {
+      new EnergyOrbEffect(this.glowTexture, COUNCIL_GEMINI_COLOR, geminiOrigin, target, {
         duration: 1.1 + Math.random() * 0.25,
         size: 0.82,
         arc: 2.2 + Math.random() * 1.4,
@@ -3020,11 +3115,27 @@ export class HuntWorld {
       }),
     );
     this.addEffect(
-      new EnergyOrbEffect(this.glowTexture, COUNCIL_ASTRA_COLOR, origin, target, {
+      new EnergyOrbEffect(this.glowTexture, COUNCIL_ASTRA_COLOR, astraOrigin, target, {
         duration: 1.3 + Math.random() * 0.25,
         size: 0.76,
         arc: 1.1 + Math.random() * 1.2,
       }),
+    );
+  }
+
+  private addTelepathicLink(
+    color: THREE.ColorRepresentation,
+    target: THREE.Vector3 | (() => THREE.Vector3),
+    duration = 3.4,
+  ): void {
+    const getTo = typeof target === "function" ? target : () => target;
+    this.addEffect(
+      new TelepathicLinkEffect(
+        color,
+        () => this.councilCrystalPosition.clone().add(new THREE.Vector3(0, 0.2, 0)),
+        getTo,
+        { duration },
+      ),
     );
   }
 
@@ -3149,40 +3260,35 @@ export class HuntWorld {
     }
 
     if (event.kind === "handoff") {
+      // Ordinary coordinator <-> hunter talk: a thin telepathic link connects
+      // them while their chat bubbles do the talking (no council energy orbs).
       if (isCoordinatorEvent) {
         const site = event.target?.findingId != null ? this.siteById.get(event.target.findingId) : null;
         const targetEntity = site ? this.hunters.get(site.hunterKey) : undefined;
         const origin = this.councilCrystalPosition.clone();
         if (targetEntity) {
           this.addChatBubble(event, true, targetEntity.group.position.clone(), targetEntity.key, 4.4);
-          this.addEffect(
-            new EnergyOrbEffect(this.glowTexture, "#ffd166", origin, targetEntity.group.position.clone(), {
-              duration: 1.25,
-              size: 0.78,
-              arc: 2.4,
-            }),
+          this.addTelepathicLink(
+            "#c6dcff",
+            () => targetEntity.group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
           );
-          this.emitCouncilEnergyTo(targetEntity.group.position.clone());
         } else {
           const anchor = origin.clone().add(new THREE.Vector3(0, 2.6, 0));
           this.addChatBubble(event, true, anchor, null);
           const recipients = [...this.hunters.values()].filter((entity) => entity.group.visible);
           if (recipients.length) {
-            this.emitCouncilEnergyTo(recipients[0].group.position.clone());
+            this.addTelepathicLink(
+              "#c6dcff",
+              () => recipients[0].group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
+            );
           }
         }
       } else if (hunterEntity) {
-        this.addEffect(
-          new EnergyOrbEffect(
-            this.glowTexture,
-            "#ffd166",
-            hunterEntity.group.position.clone(),
-            this.councilCrystalPosition.clone(),
-            { duration: 1.35, size: 0.82, arc: 2.6 },
-          ),
-        );
-        this.emitCouncilEnergyTo(hunterEntity.group.position.clone());
         this.addChatBubble(event, false, hunterEntity.group.position.clone(), event.hunterKey, 4.4);
+        this.addTelepathicLink(
+          "#ffe0a6",
+          () => hunterEntity.group.position.clone().add(new THREE.Vector3(0, 0.35, 0)),
+        );
       }
       return;
     }
@@ -3303,6 +3409,7 @@ export class HuntWorld {
   private resetFlyGestures(): void {
     this.flyPointers.clear();
     this.flyPinchDist = 0;
+    this.flyPinchAngle = 0;
     this.flyLooking = false;
     this.flyPanning = false;
   }
@@ -3612,6 +3719,7 @@ export class HuntWorld {
     this.councilLight.intensity = 18 + activity * 8 + pulse * 24;
 
     // Two council energy orbs — Gemini blue and Astra white — orbit the coordinator.
+    this.orbEmitFlash = Math.max(0, this.orbEmitFlash - dt * 1.8);
     this.councilOrbsGroup.visible = pulse > 0.015;
     for (const orb of this.councilOrbs) {
       const angle = this.time * orb.speed * (1 + pulse * 0.55) + orb.phase;
@@ -3619,10 +3727,10 @@ export class HuntWorld {
       const z = Math.sin(angle) * orb.radius * Math.cos(orb.tilt);
       const y = Math.sin(angle) * orb.radius * Math.sin(orb.tilt) + Math.sin(this.time * 1.6 + orb.phase) * 0.26;
       orb.group.position.set(x, y, z);
-      orb.group.scale.setScalar(0.35 + 0.65 * pulse);
-      orb.meshMaterial.opacity = 0.92 * pulse;
-      orb.glowMaterial.opacity = 0.74 * pulse;
-      orb.ringMaterial.opacity = 0.55 * pulse;
+      orb.group.scale.setScalar((0.35 + 0.65 * pulse) * (1 + this.orbEmitFlash * 0.14));
+      orb.meshMaterial.opacity = clamp(0.92 * pulse + this.orbEmitFlash * 0.08, 0, 1);
+      orb.glowMaterial.opacity = clamp(0.74 * pulse + this.orbEmitFlash * 0.22, 0, 1);
+      orb.ringMaterial.opacity = clamp(0.55 * pulse + this.orbEmitFlash * 0.22, 0, 1);
       orb.group.rotation.y += dt * 1.2;
     }
 
@@ -3995,17 +4103,24 @@ export class HuntWorld {
     const points = [...this.flyPointers.values()];
     if (points.length < 2) {
       this.flyPinchDist = 0;
+      this.flyPinchAngle = 0;
       return;
     }
     const [a, b] = points;
     this.flyPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
     this.flyPinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    this.flyPinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
   }
 
   private onPointerDown = (event: PointerEvent): void => {
     if (this.mode === "fly") {
       event.preventDefault();
-      this.flyPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const pointerType = event.pointerType || "mouse";
+      this.flyPointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+        type: pointerType,
+      });
       try {
         this.canvas.setPointerCapture(event.pointerId);
       } catch {
@@ -4013,7 +4128,9 @@ export class HuntWorld {
       }
       this.canvas.style.cursor = "grabbing";
       if (this.flyPointers.size === 1) {
-        this.flyPanning = event.button === 2 || event.shiftKey;
+        const touch = pointerType === "touch" || pointerType === "pen";
+        // Touch: one finger pans. Mouse: left-drag rotates, right/shift-drag pans.
+        this.flyPanning = touch || event.button === 2 || event.shiftKey;
         this.flyLooking = !this.flyPanning;
         this.flyLast = { x: event.clientX, y: event.clientY };
       } else {
@@ -4037,13 +4154,16 @@ export class HuntWorld {
       if (this.flyPointers.size === 1) {
         const remaining = [...this.flyPointers.values()][0];
         this.flyLast = { x: remaining.x, y: remaining.y };
-        this.flyLooking = true;
-        this.flyPanning = false;
+        const touch = remaining.type === "touch" || remaining.type === "pen";
+        this.flyPanning = touch;
+        this.flyLooking = !touch;
         this.flyPinchDist = 0;
+        this.flyPinchAngle = 0;
       } else if (this.flyPointers.size === 0) {
         this.flyLooking = false;
         this.flyPanning = false;
         this.flyPinchDist = 0;
+        this.flyPinchAngle = 0;
       }
       this.canvas.style.cursor = this.flyPointers.size ? "grabbing" : "crosshair";
       return;
@@ -4067,14 +4187,21 @@ export class HuntWorld {
         const points = [...this.flyPointers.values()];
         const [a, b] = points;
         const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         if (this.flyPinchDist > 0) {
-          // Pinch to zoom in/out (dolly) and two-finger drag to pan.
+          // Two-finger gesture: pinch to zoom, twist/move to rotate.
           const zoom = (dist - this.flyPinchDist) * clamp(this.flySpeed * 0.0045, 0.02, 0.09);
           if (Math.abs(zoom) > 0.005) this.dollyFlyCamera(zoom);
-          this.panFlyCamera(mid.x - this.flyPinchMid.x, mid.y - this.flyPinchMid.y);
+          const twist = shortestAngle(this.flyPinchAngle, angle);
+          if (Math.abs(twist) > 0.0005) this.flyYaw -= twist * 1.05;
+          const dx = mid.x - this.flyPinchMid.x;
+          const dy = mid.y - this.flyPinchMid.y;
+          if (dx !== 0) this.flyYaw -= dx * 0.003;
+          if (dy !== 0) this.flyPitch = clamp(this.flyPitch - dy * 0.003, -1.45, 1.45);
         }
         this.flyPinchDist = dist;
+        this.flyPinchAngle = angle;
         this.flyPinchMid = mid;
         this.canvas.style.cursor = "grabbing";
         return;

@@ -1932,3 +1932,36 @@ button {
     display: none;
   }
 }
+
+/* Show full messages without clipping or mid-line cutoffs */
+.hunter-thought,
+.chat-bubble-body,
+.coordinator-card-action,
+.callout-detail {
+  display: block;
+  -webkit-line-clamp: unset;
+  -webkit-box-orient: unset;
+  overflow: visible;
+  max-height: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.hunter-thought {
+  max-width: 224px;
+}
+
+.chat-bubble {
+  max-width: 264px;
+}
+
+@media (max-width: 860px) {
+  .hunter-thought {
+    max-width: 188px;
+  }
+
+  .chat-bubble {
+    max-width: 218px;
+  }
+}
