@@ -8,8 +8,8 @@ turns each move into a visible hunting action on a procedural world.
 - **Hunting** — a hunter runs a PoC, updates the tracker, or works a lead; the craft tightens its beam and digs in.
 - **Coordinator centrepiece** — the Bug Bounty Coordinator is the central armillary construct at plaza centre, showing its live phase, current action, and recent message.
 - **Council orbs** — when a genuinely promising finding is under council review (or becomes claimable), two energy orbs materialise and orbit the coordinator: blue for Gemini and white for Astra. While a hunter executes the council process, the coordinator sends small Gemini/Astra energy motes to that hunter.
-- **Hunting zones** — each sector is visibly labelled and bounded by its real domain (Chrome Extensions, Workspace & Web, Cloud OSS & DevTools, AI & Cloud Docs, Android, etc.), derived from the hunter's lane and live target.
-- **Thoughts & chat bubbles** — each hunter's latest reasoning floats above its head as a thought bubble; handoffs and coordinator messages appear as chat bubbles with travelling energy.
+- **Hunting zones** — each sector is a soft coloured ground region (no hard outlines) with its real domain label painted flat on the terrain (Chrome Extensions, Workspace & Web, Cloud OSS & DevTools, AI & Cloud Docs, Android, etc.), derived from the hunter's lane and live target.
+- **Thoughts & chat bubbles** — the focused hunter's latest reasoning floats above its head as a single thought bubble; handoffs and coordinator messages appear one at a time as chat bubbles with travelling energy. Routine activity stays in 3D effects, not callout cards, to keep the view uncluttered.
 - **Track record** — every hunter row shows its live tracker record (findings, wins, dead ends, success rate, USD).
 - **Dead ends** — failed probes and confirmed non-claimable findings leave red crossed markers, smoke, and a shockwave.
 - **Claimable / submitted** — findings are golden bugs or pale monoliths.

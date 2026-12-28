@@ -92,12 +92,10 @@ interface CouncilOrb {
 
 interface ZoneView {
   zone: Zone;
-  lineMaterials: THREE.LineBasicMaterial[];
-  markerMaterials: THREE.MeshBasicMaterial[];
-  label: HTMLDivElement;
-  labelTitle: HTMLDivElement;
-  labelSub: HTMLDivElement;
-  anchor: THREE.Vector3;
+  material: THREE.ShaderMaterial;
+  labelMaterial: THREE.MeshBasicMaterial;
+  labelTexture: THREE.CanvasTexture;
+  labelGroup: THREE.Group;
 }
 const STATUS_COLOR: Record<SiteStatus, string> = {
   "to_review": "#ff9d4d",
@@ -2577,119 +2575,194 @@ export class HuntWorld {
     }
   }
 
+  private makeZoneGroundTexture(label: string, color: string): THREE.CanvasTexture {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 320;
+    const ctx = canvas.getContext("2d");
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false;
+    if (!ctx) return texture;
+    const accent = new THREE.Color(color).lerp(new THREE.Color("#ffffff"), 0.55);
+    const accentCss = `#${accent.getHexString()}`;
+    const base = new THREE.Color(color);
+    const baseCss = `#${base.getHexString()}`;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const text = label.toUpperCase();
+    let fontSize = 110;
+    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    while (ctx.measureText(text).width > 930 && fontSize > 48) {
+      fontSize -= 4;
+      ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    }
+    // Soft dark backing for readability over glowing terrain, then glowing text.
+    ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+    ctx.shadowBlur = 24;
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = "rgba(3, 6, 14, 0.72)";
+    ctx.strokeText(text, 512, 140);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = accentCss;
+    ctx.fillText(text, 512, 140);
+    ctx.shadowColor = baseCss;
+    ctx.shadowBlur = 22;
+    ctx.globalAlpha = 0.7;
+    ctx.fillText(text, 512, 140);
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    const lineWidth = Math.min(520, Math.max(220, ctx.measureText(text).width * 0.62));
+    const gradient = ctx.createLinearGradient(512 - lineWidth / 2, 0, 512 + lineWidth / 2, 0);
+    gradient.addColorStop(0, "rgba(255,255,255,0)");
+    gradient.addColorStop(0.5, accentCss);
+    gradient.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = gradient;
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(512 - lineWidth / 2, 218, lineWidth, 7);
+    ctx.globalAlpha = 1;
+    texture.needsUpdate = true;
+    return texture;
+  }
+
   private ensureZones(zones: Zone[]): void {
-    const signature = zones.map((zone) => `${zone.key}:${zone.centerDeg}:${zone.color}`).join("|");
+    const signature = zones
+      .map((zone) => `${zone.key}:${zone.centerDeg}:${zone.color}:${zone.label}`)
+      .join("|");
     if (signature !== this.zoneSignature) {
       this.zoneSignature = signature;
       this.clearZones();
       const root = new THREE.Group();
       this.zoneRoot = root;
       this.scene.add(root);
-      const half = Math.PI / Math.max(2, zones.length) * 0.88;
-      const innerR = 10.6;
-      const outerR = 31.6;
-      const segments = 44;
+      const half = Math.PI / Math.max(2, zones.length);
+      const innerR = 10.0;
+      const outerR = 34.5;
+      const rows = 14;
+      const cols = 30;
       for (const zone of zones) {
         const center = (zone.centerDeg * Math.PI) / 180;
         const color = new THREE.Color(zone.color);
-        const lineMaterials: THREE.LineBasicMaterial[] = [];
-        const addLine = (points: THREE.Vector3[], opacity: number) => {
-          const geometry = new THREE.BufferGeometry().setFromPoints(points);
-          const material = new THREE.LineBasicMaterial({
-            color: color.clone(),
-            transparent: true,
-            opacity,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          const line = new THREE.Line(geometry, material);
-          line.frustumCulled = false;
-          root.add(line);
-          lineMaterials.push(material);
-        };
-        const arc = (radius: number, start: number, end: number) => {
-          const points: THREE.Vector3[] = [];
-          for (let i = 0; i <= segments; i += 1) {
-            const angle = start + ((end - start) * i) / segments;
+
+        // Soft coloured ground region that hugs the terrain (no hard outline).
+        const positions: number[] = [];
+        const alphas: number[] = [];
+        const indices: number[] = [];
+        for (let row = 0; row <= rows; row += 1) {
+          const v = row / rows;
+          const radius = innerR + (outerR - innerR) * v;
+          const radialFade =
+            clamp(v / 0.14, 0, 1) * clamp((1 - v) / 0.2, 0, 1);
+          const smoothRadial = radialFade * radialFade * (3 - 2 * radialFade);
+          for (let col = 0; col <= cols; col += 1) {
+            const u = col / cols;
+            const angle = center - half + u * half * 2;
             const x = Math.sin(angle) * radius;
             const z = Math.cos(angle) * radius;
-            points.push(new THREE.Vector3(x, terrainHeight(x, z) + 0.16, z));
+            positions.push(x, terrainHeight(x, z) + 0.075, z);
+            const edge = Math.min(u, 1 - u);
+            const edgeFade = clamp(edge / 0.13, 0, 1);
+            const smoothEdge = edgeFade * edgeFade * (3 - 2 * edgeFade);
+            alphas.push(smoothRadial * smoothEdge);
           }
-          return points;
-        };
-        addLine(arc(outerR, center - half, center + half), 0.62);
-        addLine(arc(innerR, center - half, center + half), 0.38);
-        for (const edge of [center - half, center + half]) {
-          const points: THREE.Vector3[] = [];
-          for (let i = 0; i <= 10; i += 1) {
-            const radius = innerR + ((outerR - innerR) * i) / 10;
-            const x = Math.sin(edge) * radius;
-            const z = Math.cos(edge) * radius;
-            points.push(new THREE.Vector3(x, terrainHeight(x, z) + 0.16, z));
-          }
-          addLine(points, 0.24);
         }
-        const anchorXZ = zonePoint(zone.centerDeg, 25.6);
-        const groundY = terrainHeight(anchorXZ.x, anchorXZ.z);
-        const markerMaterials: THREE.MeshBasicMaterial[] = [];
-        const ringMat = new THREE.MeshBasicMaterial({
-          color: color.clone(),
+        const stride = cols + 1;
+        for (let row = 0; row < rows; row += 1) {
+          for (let col = 0; col < cols; col += 1) {
+            const a = row * stride + col;
+            const b = a + 1;
+            const c = a + stride;
+            const d = c + 1;
+            indices.push(a, c, b, b, c, d);
+          }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("aAlpha", new THREE.Float32BufferAttribute(alphas, 1));
+        geometry.setIndex(indices);
+        geometry.computeBoundingSphere();
+        const material = new THREE.ShaderMaterial({
+          uniforms: {
+            uColor: { value: color.clone() },
+            uOpacity: { value: zone.active ? 0.3 : 0.18 },
+            uTime: { value: 0 },
+          },
           transparent: true,
-          opacity: 0.6,
+          depthWrite: false,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
-          depthWrite: false,
+          vertexShader: `
+            attribute float aAlpha;
+            varying float vAlpha;
+            varying vec3 vWorld;
+            void main() {
+              vAlpha = aAlpha;
+              vec4 world = modelMatrix * vec4(position, 1.0);
+              vWorld = world.xyz;
+              gl_Position = projectionMatrix * viewMatrix * world;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uColor;
+            uniform float uOpacity;
+            uniform float uTime;
+            varying float vAlpha;
+            varying vec3 vWorld;
+            void main() {
+              float shimmer = 0.9 + 0.1 * sin(uTime * 0.45 + vWorld.x * 0.1 + vWorld.z * 0.13);
+              float alpha = vAlpha * uOpacity * shimmer;
+              if (alpha < 0.003) discard;
+              gl_FragColor = vec4(uColor, alpha);
+            }
+          `,
         });
-        const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1.02, 40), ringMat);
-        ring.rotation.x = -Math.PI / 2;
-        ring.position.set(anchorXZ.x, groundY + 0.14, anchorXZ.z);
-        root.add(ring);
-        markerMaterials.push(ringMat);
-        const beamMat = new THREE.MeshBasicMaterial({
-          color: color.clone(),
-          transparent: true,
-          opacity: 0.28,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.55, 5.2, 14, 1, true), beamMat);
-        markerBeam.position.set(anchorXZ.x, groundY + 2.7, anchorXZ.z);
-        root.add(markerBeam);
-        markerMaterials.push(beamMat);
+        const region = new THREE.Mesh(geometry, material);
+        region.frustumCulled = false;
+        region.renderOrder = 1;
+        root.add(region);
 
-        const label = document.createElement("div");
-        label.className = "zone-tag";
-        label.style.setProperty("--zone-color", zone.color);
-        const labelTitle = document.createElement("div");
-        labelTitle.className = "zone-tag-title";
-        const labelSub = document.createElement("div");
-        labelSub.className = "zone-tag-sub";
-        label.append(labelTitle, labelSub);
-        this.overlay.append(label);
-        const anchor = new THREE.Vector3(anchorXZ.x, groundY + 5.4, anchorXZ.z);
+        // Ground-painted zone label lying flat inside the coloured region.
+        const labelTexture = this.makeZoneGroundTexture(zone.label, zone.color);
+        const labelMaterial = new THREE.MeshBasicMaterial({
+          map: labelTexture,
+          transparent: true,
+          opacity: 0.94,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          fog: false,
+        });
+        const labelGroup = new THREE.Group();
+        const anchorXZ = zonePoint(zone.centerDeg, 20.6);
+        let maxY = terrainHeight(anchorXZ.x, anchorXZ.z);
+        for (const dx of [-5.5, 0, 5.5]) {
+          for (const dz of [-1.4, 0, 1.4]) {
+            maxY = Math.max(maxY, terrainHeight(anchorXZ.x + dx, anchorXZ.z + dz));
+          }
+        }
+        labelGroup.position.set(anchorXZ.x, maxY + 0.34, anchorXZ.z);
+        labelGroup.rotation.y = center;
+        const labelMesh = new THREE.Mesh(new THREE.PlaneGeometry(12.4, 3.88), labelMaterial);
+        labelMesh.rotation.x = -Math.PI / 2;
+        labelMesh.renderOrder = 2;
+        labelGroup.add(labelMesh);
+        root.add(labelGroup);
+
         this.zoneViews.push({
           zone,
-          lineMaterials,
-          markerMaterials,
-          label,
-          labelTitle,
-          labelSub,
-          anchor,
+          material,
+          labelMaterial,
+          labelTexture,
+          labelGroup,
         });
       }
     }
     for (const view of this.zoneViews) {
       const zone = zones.find((candidate) => candidate.key === view.zone.key) || view.zone;
       view.zone = zone;
-      view.label.style.setProperty("--zone-color", zone.color);
-      view.labelTitle.textContent = zone.label;
-      const sub =
-        zone.focus ||
-        (zone.domains && zone.domains.length ? zone.domains.slice(0, 2).join(" · ") : "") ||
-        (zone.active ? "Hunting" : "Quiet");
-      view.labelSub.textContent = sub;
-      view.label.classList.toggle("active", Boolean(zone.active));
+      view.material.uniforms.uColor.value.set(zone.color);
+      view.material.uniforms.uOpacity.value = zone.active ? 0.3 : 0.18;
     }
   }
 
@@ -2697,17 +2770,17 @@ export class HuntWorld {
     if (this.zoneRoot) {
       this.scene.remove(this.zoneRoot);
       this.zoneRoot.traverse((object) => {
-        if (object instanceof THREE.Line) {
+        if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
-          (object.material as THREE.Material).dispose();
-        } else if (object instanceof THREE.Mesh) {
-          object.geometry.dispose();
-          (object.material as THREE.Material).dispose();
         }
       });
       this.zoneRoot = null;
     }
-    for (const view of this.zoneViews) view.label.remove();
+    for (const view of this.zoneViews) {
+      view.material.dispose();
+      view.labelMaterial.dispose();
+      view.labelTexture.dispose();
+    }
     this.zoneViews = [];
   }
 
@@ -2889,7 +2962,7 @@ export class HuntWorld {
         }
       }
     }
-    while (this.callouts.length >= 2) {
+    while (this.callouts.length >= 1) {
       const old = this.callouts.shift();
       old?.element.remove();
     }
@@ -2958,7 +3031,7 @@ export class HuntWorld {
     followKey: string | null,
     followOffset = 4.2,
   ): void {
-    while (this.chatBubbles.length >= 3) {
+    while (this.chatBubbles.length >= 1) {
       const old = this.chatBubbles.shift();
       old?.element.remove();
     }
@@ -3123,7 +3196,14 @@ export class HuntWorld {
     }
     if (!anchor) return;
     const offsetY = isCoordinatorEvent ? calloutOffsetY : event.target?.kind === "hub" ? 6.8 : calloutOffsetY;
-    this.addCallout(event, anchor, accent, offsetY);
+    // Routine scouting/hunting activity is already shown by the hunter tag,
+    // thought bubble and 3D effects; keep callout cards for major outcomes only.
+    const showCallout =
+      event.kind === "deadend" ||
+      event.kind === "claimable" ||
+      event.kind === "submitted" ||
+      event.kind === "finding";
+    if (showCallout) this.addCallout(event, anchor, accent, offsetY);
 
     // Camera reacts to live events while the auto tour is running.
     if (this.mode === "auto") {
@@ -3602,7 +3682,25 @@ export class HuntWorld {
         element.style.transform = `translate(${rawX.toFixed(1)}px, ${rawY.toFixed(1)}px) translate(-50%, -100%)`;
       }
     };
-    for (const entity of this.hunters.values()) {
+    // Keep thoughts to one relevant hunter at a time so the view stays readable.
+    const overrideAlive =
+      this.directorOverride && this.time < this.directorOverride.start + this.directorOverride.duration;
+    const activeShot = overrideAlive ? this.directorOverride : this.currentShot;
+    let thoughtKey = this.focusHunterKey || activeShot?.hunterKey || null;
+    if (!thoughtKey && (this.mode === "free" || this.mode === "fly")) {
+      let bestDist = 25;
+      for (const [key, entity] of this.hunters) {
+        if (!entity.group.visible) continue;
+        const dist = this.camera.position.distanceTo(entity.group.position);
+        if (dist < bestDist) {
+          bestDist = dist;
+          thoughtKey = key;
+        }
+      }
+    }
+    for (const [key, entity] of this.hunters) {
+      const focused = key === thoughtKey;
+      entity.labelElement.classList.toggle("focused", focused);
       const pos = this._v2.copy(entity.group.position);
       pos.y += 1.75;
       this.projectToScreen(pos, this.labelPos);
@@ -3615,7 +3713,7 @@ export class HuntWorld {
         entity.thoughtElement,
         this.labelPos.x,
         this.labelPos.y,
-        entity.group.visible && this.labelPos.visible && hasThought,
+        entity.group.visible && this.labelPos.visible && hasThought && focused,
         105,
         54,
       );
@@ -3643,12 +3741,6 @@ export class HuntWorld {
       if (showOrb) {
         orb.label.style.transform = `translate(${this.labelPos.x.toFixed(1)}px, ${this.labelPos.y.toFixed(1)}px) translate(-50%, -100%)`;
       }
-    }
-
-    // Domain-zone nameplates placed on the terrain each sector anchors to.
-    for (const view of this.zoneViews) {
-      this.projectToScreen(view.anchor, this.labelPos);
-      drawLabel(view.label, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 95, 50);
     }
 
     for (let i = this.callouts.length - 1; i >= 0; i -= 1) {
@@ -3723,6 +3815,14 @@ export class HuntWorld {
     this.terrainMaterial.uniforms.uTime.value = this.time;
     this.waterMaterial.uniforms.uTime.value = this.time;
     this.dustMaterial.uniforms.uTime.value = this.time;
+    for (const view of this.zoneViews) {
+      if (view.material.uniforms.uTime) view.material.uniforms.uTime.value = this.time;
+      // Keep ground-painted labels upright for the current camera without floating them.
+      view.labelGroup.rotation.y = Math.atan2(
+        this.camera.position.x - view.labelGroup.position.x,
+        this.camera.position.z - view.labelGroup.position.z,
+      );
+    }
     const arr = this.terrainMaterial.uniforms.uHunters.value as THREE.Vector4[];
     for (let i = 0; i < 4; i += 1) {
       const hunter = this.staticHunters[i];

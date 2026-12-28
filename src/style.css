@@ -1798,3 +1798,65 @@ button {
     transition-duration: 0.01ms;
   }
 }
+
+/* Declutter pass: compact labels, one thought at a time, ground zones */
+.hunter-tag-target {
+  display: none;
+}
+
+.hunter-tag.focused .hunter-tag-target {
+  display: block;
+}
+
+.hunter-thought {
+  max-width: 208px;
+  padding: 4px 9px 5px;
+  font-size: 10px;
+  line-height: 1.34;
+}
+
+.chat-bubble {
+  max-width: 248px;
+}
+
+.chat-bubble-body {
+  -webkit-line-clamp: 2;
+}
+
+.coordinator-tag-action {
+  max-width: 260px;
+}
+
+@media (max-width: 860px) {
+  .hunter-tag.focused .hunter-tag-target {
+    display: none;
+  }
+
+  .coordinator-tag-action,
+  .council-orb-tag {
+    display: none !important;
+  }
+
+  .coordinator-tag {
+    max-width: 240px;
+  }
+
+  .coordinator-tag-inner {
+    padding: 4px 10px 4px 9px;
+  }
+
+  .hunter-thought {
+    max-width: 176px;
+    font-size: 9.5px;
+  }
+
+  .chat-bubble {
+    max-width: 210px;
+    min-width: 140px;
+  }
+
+  .callout {
+    max-width: 210px;
+    padding: 6px 8px 7px 9px;
+  }
+}
