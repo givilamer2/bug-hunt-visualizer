@@ -1731,7 +1731,7 @@ button {
 }
 
 #app.mode-fly #scene {
-  cursor: crosshair;
+  cursor: grab;
 }
 
 #app.mode-fly #scene:active {

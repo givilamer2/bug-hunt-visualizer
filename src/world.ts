@@ -1475,21 +1475,11 @@ export class HuntWorld {
   private overviewStart = 0;
   private disposed = false;
 
-  // Free-fly camera state.
-  private flyYaw = 0;
-  private flyPitch = 0;
+  // Free camera state (OrbitControls handles pan/zoom/rotate).
   private flySpeed = 16;
-  private flyLooking = false;
-  private flyPanning = false;
-  private flyLast = { x: 0, y: 0 };
-  private flyPointers = new Map<number, { x: number; y: number; type: string }>();
-  private flyPinchDist = 0;
-  private flyPinchAngle = 0;
-  private flyPinchMid = { x: 0, y: 0 };
   private keys = new Set<string>();
   private _flyForward = new THREE.Vector3();
   private _flyRight = new THREE.Vector3();
-  private _flyCamUp = new THREE.Vector3();
   private _flyMove = new THREE.Vector3();
   private _flyUp = new THREE.Vector3(0, 1, 0);
   private _zoneVec = new THREE.Vector3();
@@ -3406,18 +3396,49 @@ export class HuntWorld {
     this.callbacks.onModeChange(mode, label);
   }
 
-  private resetFlyGestures(): void {
-    this.flyPointers.clear();
-    this.flyPinchDist = 0;
-    this.flyPinchAngle = 0;
-    this.flyLooking = false;
-    this.flyPanning = false;
+  private setBaseControls(): void {
+    const controls = this.controls;
+    controls.enabled = true;
+    controls.enablePan = false;
+    controls.enableRotate = true;
+    controls.enableZoom = true;
+    controls.screenSpacePanning = false;
+    controls.minDistance = 5;
+    controls.maxDistance = 88;
+    controls.minPolarAngle = 0.15;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.rotateSpeed = 0.55;
+    controls.zoomSpeed = 0.8;
+    controls.panSpeed = 1;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.touches.ONE = THREE.TOUCH.ROTATE;
+    controls.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+  }
+
+  private setFreeCamControls(): void {
+    const controls = this.controls;
+    controls.enabled = true;
+    controls.enablePan = true;
+    controls.enableRotate = true;
+    controls.enableZoom = true;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 150;
+    controls.minPolarAngle = 0.05;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.rotateSpeed = 0.78;
+    controls.zoomSpeed = 0.9;
+    controls.panSpeed = 0.85;
+    controls.enableDamping = false;
+    // Mobile: one-finger pans, two-finger pinch zooms and two-finger drag orbits.
+    controls.touches.ONE = THREE.TOUCH.PAN;
+    controls.touches.TWO = THREE.TOUCH.DOLLY_ROTATE;
   }
 
   private enterAuto(initial = false): void {
-    this.controls.enabled = true;
+    this.setBaseControls();
     this.keys.clear();
-    this.resetFlyGestures();
     this.directorOverride = null;
     this.focusHunterKey = null;
     this.autoCycle = initial ? -1 : this.autoCycle;
@@ -3444,18 +3465,16 @@ export class HuntWorld {
 
   focusHunter(key: string): void {
     if (!this.hunters.has(key)) return;
-    this.controls.enabled = true;
+    this.setBaseControls();
     this.keys.clear();
-    this.resetFlyGestures();
     this.focusHunterKey = key;
     this.directorOverride = null;
     this.setModeState("focus", `Following ${this.hunters.get(key)?.data.short || "hunter"}`);
   }
 
   overview(): void {
-    this.controls.enabled = true;
+    this.setBaseControls();
     this.keys.clear();
-    this.resetFlyGestures();
     this.focusHunterKey = null;
     this.directorOverride = null;
     this.overviewStart = this.time;
@@ -3470,58 +3489,24 @@ export class HuntWorld {
 
   enterFly(): void {
     if (this.mode === "fly") return;
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    this.flyYaw = Math.atan2(-dir.x, -dir.z);
-    this.flyPitch = Math.asin(clamp(dir.y, -1, 1));
-    this.controls.enabled = false;
+    this.setFreeCamControls();
+    this.keys.clear();
     this.directorOverride = null;
     this.focusHunterKey = null;
-    this.resetFlyGestures();
-    this.camera.rotation.order = "YXZ";
+    // Start orbiting around whatever the camera is currently looking at.
+    this.controls.update();
     this.setModeState("fly", "Free cam");
   }
 
   exitFly(): void {
     if (this.mode !== "fly") return;
-    this.controls.enabled = true;
+    this.setBaseControls();
     this.keys.clear();
-    this.resetFlyGestures();
     this.enterAuto(false);
   }
 
-  private clampFlyPosition(): void {
-    const floor = terrainHeight(this.camera.position.x, this.camera.position.z) + 1.1;
-    if (this.camera.position.y < floor) this.camera.position.y = floor;
-    const dist = Math.hypot(this.camera.position.x, this.camera.position.z);
-    if (dist > 128) {
-      const scale = 128 / dist;
-      this.camera.position.x *= scale;
-      this.camera.position.z *= scale;
-    }
-    this.camera.position.y = Math.min(95, this.camera.position.y);
-  }
-
-  private panFlyCamera(dx: number, dy: number): void {
-    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
-    this.camera.updateMatrixWorld();
-    this._flyRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
-    this._flyCamUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
-    const scale = clamp(this.flySpeed * 0.0035, 0.02, 0.11);
-    this.camera.position.addScaledVector(this._flyRight, -dx * scale);
-    this.camera.position.addScaledVector(this._flyCamUp, dy * scale);
-    this.clampFlyPosition();
-  }
-
-  private dollyFlyCamera(amount: number): void {
-    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
-    this.camera.getWorldDirection(this._flyForward);
-    this.camera.position.addScaledVector(this._flyForward, amount);
-    this.clampFlyPosition();
-  }
-
   private updateFlyCamera(dt: number): void {
-    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
+    // OrbitControls owns rotate/pan/zoom; WASD remains an optional desktop fly.
     const forward = this.camera.getWorldDirection(this._flyForward);
     const right = this._flyRight.crossVectors(forward, this._flyUp).normalize();
     const move = this._flyMove.set(0, 0, 0);
@@ -3535,10 +3520,15 @@ export class HuntWorld {
       move.normalize();
       const boost = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
       const speed = this.flySpeed * (boost ? 2.6 : 1);
-      this.camera.position.addScaledVector(move, speed * dt);
+      const delta = move.multiplyScalar(speed * dt);
+      this.camera.position.add(delta);
+      this.controls.target.add(delta);
     }
-    this.clampFlyPosition();
-    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
+    const floor = terrainHeight(this.camera.position.x, this.camera.position.z) + 0.8;
+    if (this.camera.position.y < floor) this.camera.position.y = floor;
+    const targetFloor = terrainHeight(this.controls.target.x, this.controls.target.z) + 0.2;
+    if (this.controls.target.y < targetFloor) this.controls.target.y = targetFloor;
+    this.controls.update();
   }
 
   private pickAutoShot(): void {
@@ -4008,7 +3998,6 @@ export class HuntWorld {
     this.canvas.addEventListener("pointercancel", this.onPointerUp);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
-    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
   }
 
@@ -4043,14 +4032,6 @@ export class HuntWorld {
 
   private onKeyUp = (event: KeyboardEvent): void => {
     this.keys.delete(event.code);
-  };
-
-  private onWheel = (event: WheelEvent): void => {
-    if (this.mode !== "fly") return;
-    event.preventDefault();
-    const unit = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? this.height : 1;
-    const amount = clamp(-event.deltaY * unit * 0.02, -14, 14);
-    if (amount !== 0) this.dollyFlyCamera(amount);
   };
 
   private onContextMenu = (event: MouseEvent): void => {
@@ -4099,75 +4080,11 @@ export class HuntWorld {
     return this.siteById.get(siteId) || null;
   }
 
-  private syncFlyPinch(): void {
-    const points = [...this.flyPointers.values()];
-    if (points.length < 2) {
-      this.flyPinchDist = 0;
-      this.flyPinchAngle = 0;
-      return;
-    }
-    const [a, b] = points;
-    this.flyPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
-    this.flyPinchMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    this.flyPinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
-  }
-
   private onPointerDown = (event: PointerEvent): void => {
-    if (this.mode === "fly") {
-      event.preventDefault();
-      const pointerType = event.pointerType || "mouse";
-      this.flyPointers.set(event.pointerId, {
-        x: event.clientX,
-        y: event.clientY,
-        type: pointerType,
-      });
-      try {
-        this.canvas.setPointerCapture(event.pointerId);
-      } catch {
-        // Pointer capture is best-effort.
-      }
-      this.canvas.style.cursor = "grabbing";
-      if (this.flyPointers.size === 1) {
-        const touch = pointerType === "touch" || pointerType === "pen";
-        // Touch: one finger pans. Mouse: left-drag rotates, right/shift-drag pans.
-        this.flyPanning = touch || event.button === 2 || event.shiftKey;
-        this.flyLooking = !this.flyPanning;
-        this.flyLast = { x: event.clientX, y: event.clientY };
-      } else {
-        this.flyLooking = false;
-        this.flyPanning = false;
-        this.syncFlyPinch();
-      }
-      return;
-    }
     this.pointerDown = { x: event.clientX, y: event.clientY };
   };
 
   private onPointerUp = (event: PointerEvent): void => {
-    if (this.mode === "fly") {
-      this.flyPointers.delete(event.pointerId);
-      try {
-        this.canvas.releasePointerCapture(event.pointerId);
-      } catch {
-        // Pointer capture may already be released.
-      }
-      if (this.flyPointers.size === 1) {
-        const remaining = [...this.flyPointers.values()][0];
-        this.flyLast = { x: remaining.x, y: remaining.y };
-        const touch = remaining.type === "touch" || remaining.type === "pen";
-        this.flyPanning = touch;
-        this.flyLooking = !touch;
-        this.flyPinchDist = 0;
-        this.flyPinchAngle = 0;
-      } else if (this.flyPointers.size === 0) {
-        this.flyLooking = false;
-        this.flyPanning = false;
-        this.flyPinchDist = 0;
-        this.flyPinchAngle = 0;
-      }
-      this.canvas.style.cursor = this.flyPointers.size ? "grabbing" : "crosshair";
-      return;
-    }
     const moved = Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y);
     if (moved > 6 || event.button !== 0) return;
     const site = this.pickSiteAt(event);
@@ -4175,58 +4092,12 @@ export class HuntWorld {
   };
 
   private onPointerMove = (event: PointerEvent): void => {
-    if (this.mode === "fly") {
-      const pointer = this.flyPointers.get(event.pointerId);
-      if (!pointer) {
-        this.canvas.style.cursor = "crosshair";
-        return;
-      }
-      pointer.x = event.clientX;
-      pointer.y = event.clientY;
-      if (this.flyPointers.size >= 2) {
-        const points = [...this.flyPointers.values()];
-        const [a, b] = points;
-        const dist = Math.hypot(b.x - a.x, b.y - a.y);
-        const angle = Math.atan2(b.y - a.y, b.x - a.x);
-        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if (this.flyPinchDist > 0) {
-          // Two-finger gesture: pinch to zoom, twist/move to rotate.
-          const zoom = (dist - this.flyPinchDist) * clamp(this.flySpeed * 0.0045, 0.02, 0.09);
-          if (Math.abs(zoom) > 0.005) this.dollyFlyCamera(zoom);
-          const twist = shortestAngle(this.flyPinchAngle, angle);
-          if (Math.abs(twist) > 0.0005) this.flyYaw -= twist * 1.05;
-          const dx = mid.x - this.flyPinchMid.x;
-          const dy = mid.y - this.flyPinchMid.y;
-          if (dx !== 0) this.flyYaw -= dx * 0.003;
-          if (dy !== 0) this.flyPitch = clamp(this.flyPitch - dy * 0.003, -1.45, 1.45);
-        }
-        this.flyPinchDist = dist;
-        this.flyPinchAngle = angle;
-        this.flyPinchMid = mid;
-        this.canvas.style.cursor = "grabbing";
-        return;
-      }
-      const dx = event.clientX - this.flyLast.x;
-      const dy = event.clientY - this.flyLast.y;
-      this.flyLast = { x: event.clientX, y: event.clientY };
-      if (this.flyPanning) {
-        this.panFlyCamera(dx, dy);
-      } else if (this.flyLooking) {
-        this.flyYaw -= dx * 0.0032;
-        this.flyPitch = clamp(this.flyPitch - dy * 0.0032, -1.45, 1.45);
-      }
-      this.canvas.style.cursor = "grabbing";
-      return;
-    }
+    if (this.mode === "fly") return;
     const site = this.pickSiteAt(event);
     this.canvas.style.cursor = site ? "pointer" : "grab";
   };
 
   private onPointerLeave = (): void => {
-    if (this.mode === "fly") {
-      if (!this.flyPointers.size) this.canvas.style.cursor = "crosshair";
-      return;
-    }
     this.canvas.style.cursor = "grab";
   };
 
@@ -4236,7 +4107,6 @@ export class HuntWorld {
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
-    this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
     for (const callout of this.callouts) callout.element.remove();
     for (const bubble of this.chatBubbles) bubble.element.remove();

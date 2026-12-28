@@ -21,8 +21,8 @@ the roster to follow it, click a finding on the map to open its tracker card,
 or use **Overview** for the full island. Pull the hunters drawer down (drag its
 top handle, click it, or press `H`) to hide the panel for an unobstructed view;
 the **Hunters** pill restores it. **Free cam** (`F`) works on desktop and touch:
-on mobile one finger drags to pan and two fingers zoom + rotate (pinch and
-twist/drag; the drawer collapses automatically for a full-screen view); on
+on mobile one finger drags to pan and two fingers zoom + orbit-rotate around the
+viewed target (the drawer collapses automatically for a full-screen view); on
 desktop drag rotates, right-drag pans, scroll zooms, and `WASD` / `Q` `E` /
 `Shift` still fly; `Esc` or **Exit** leaves free cam. Add `?lite=1` to disable
 bloom and render at 1x pixel ratio on slow GPUs.
