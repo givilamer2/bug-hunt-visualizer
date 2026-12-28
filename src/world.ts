@@ -3617,15 +3617,15 @@ export class HuntWorld {
         this.labelPos.y,
         entity.group.visible && this.labelPos.visible && hasThought,
         105,
-        28,
+        54,
       );
     }
 
     // Coordinator live label above the central construct.
     const hubPos = this._v2.copy(this.councilCrystalPosition);
-    hubPos.y += 4.5;
+    hubPos.y += 3.5;
     this.projectToScreen(hubPos, this.labelPos);
-    drawLabel(this.councilLabel, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 120, 26);
+    drawLabel(this.councilLabel, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 120, 86);
 
     // Council orb tags (Gemini blue / Astra white), visible only while convened.
     for (const orb of this.councilOrbs) {
@@ -3648,7 +3648,7 @@ export class HuntWorld {
     // Domain-zone nameplates placed on the terrain each sector anchors to.
     for (const view of this.zoneViews) {
       this.projectToScreen(view.anchor, this.labelPos);
-      drawLabel(view.label, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 95, 24);
+      drawLabel(view.label, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 95, 50);
     }
 
     for (let i = this.callouts.length - 1; i >= 0; i -= 1) {
