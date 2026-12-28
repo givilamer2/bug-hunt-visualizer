@@ -51,6 +51,36 @@ function loadHunters(env) {
     });
 }
 
+function loadCoordinator(env) {
+  let item = null;
+  const raw = (env.COORDINATOR_JSON || "").trim();
+  if (raw) {
+    try {
+      const candidate = JSON.parse(raw);
+      if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) item = candidate;
+    } catch (error) {
+      console.error(`[hunt] COORDINATOR_JSON is not valid JSON: ${error.message}`);
+    }
+  } else if (String(env.COORDINATOR_THREAD_ID || "").trim()) {
+    item = {
+      threadId: String(env.COORDINATOR_THREAD_ID).trim(),
+      name: env.COORDINATOR_NAME,
+      short: env.COORDINATOR_SHORT,
+      color: env.COORDINATOR_COLOR,
+    };
+  }
+  if (!item || !item.threadId) return null;
+  return {
+    key: "coordinator",
+    role: "coordinator",
+    name: String(item.name || "Bug Bounty Coordinator"),
+    short: String(item.short || "COORDINATOR"),
+    lane: String(item.lane || "Coordinator · verification, approvals & alerts"),
+    threadId: String(item.threadId),
+    color: /^#[0-9a-f]{6}$/i.test(String(item.color || "")) ? String(item.color) : "#c9b3ff",
+  };
+}
+
 export function loadConfig(env = process.env) {
   let t3Token = String(env.T3_TOKEN || "").trim();
   const tokenFile = String(env.T3_TOKEN_FILE || "").trim();
@@ -74,6 +104,7 @@ export function loadConfig(env = process.env) {
     trackerPollMs: positiveInt(env.TRACKER_POLL_MS, 20000),
     trackerTimeoutMs: positiveInt(env.TRACKER_TIMEOUT_MS, 8000),
     hunters: loadHunters(env),
+    coordinator: loadCoordinator(env),
     eventLimit: 70,
   };
 }

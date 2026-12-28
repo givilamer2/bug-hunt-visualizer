@@ -1181,3 +1181,620 @@ button {
     transition-duration: 0.01ms;
   }
 }
+
+/* ---------- Drawer collapse, free cam, coordinator, zones, thoughts & chat ---------- */
+
+[hidden] {
+  display: none !important;
+}
+
+.side-panel {
+  padding-top: 24px;
+  transition:
+    transform 0.38s cubic-bezier(0.2, 0.85, 0.25, 1),
+    opacity 0.26s ease;
+}
+
+.side-panel.dragging {
+  transition: none;
+}
+
+#app.panel-collapsed .side-panel {
+  transform: translateY(calc(100% + 34px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drawer-handle {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 88px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  z-index: 3;
+}
+
+.drawer-handle:active {
+  cursor: grabbing;
+}
+
+.drawer-handle:focus-visible {
+  outline: 2px solid rgba(111, 227, 255, 0.65);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+
+.drawer-grip {
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(186, 210, 255, 0.3);
+  box-shadow: 0 0 10px rgba(186, 210, 255, 0.14);
+  transition:
+    background-color 0.18s ease,
+    width 0.18s ease;
+}
+
+.drawer-handle:hover .drawer-grip {
+  width: 50px;
+  background: rgba(205, 230, 255, 0.62);
+}
+
+.drawer-reopen {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.drawer-reopen:hover {
+  background: rgba(20, 31, 54, 0.86);
+  color: var(--ink);
+}
+
+.drawer-reopen-grip {
+  width: 15px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+/* Coordinator live nameplate over the 3D centrepiece */
+.coordinator-tag {
+  --coord-color: #c9b3ff;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: 310px;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.coordinator-tag-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  background: rgba(6, 10, 22, 0.84);
+  border: 1px solid color-mix(in srgb, var(--coord-color) 42%, transparent);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    0 0 20px color-mix(in srgb, var(--coord-color) 18%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.coordinator-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--coord-color);
+  box-shadow: 0 0 10px var(--coord-color);
+}
+
+.coordinator-tag-name {
+  font-size: 11px;
+  font-weight: 780;
+  letter-spacing: 0.1em;
+  color: #f4f1ff;
+}
+
+.coordinator-tag-phase {
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.coordinator-tag-council {
+  font-size: 8.5px;
+  font-weight: 780;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #0b1224;
+  background: linear-gradient(90deg, #bcd4ff, #ffffff);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.coordinator-tag-action {
+  font-size: 10px;
+  color: var(--ink-soft);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(5, 9, 18, 0.64);
+  border: 1px solid rgba(200, 220, 255, 0.1);
+  backdrop-filter: blur(6px);
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}
+
+.council-orb-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 780;
+  letter-spacing: 0.12em;
+  color: var(--orb-color, #fff);
+  background: rgba(5, 9, 18, 0.72);
+  border: 1px solid color-mix(in srgb, var(--orb-color, #fff) 42%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--orb-color, #fff) 25%, transparent);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+/* Domain-accurate hunting zones */
+.zone-tag {
+  --zone-color: #6fe3ff;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  max-width: 230px;
+  padding: 5px 11px 6px;
+  border-radius: 10px;
+  background: rgba(4, 8, 17, 0.64);
+  border: 1px solid color-mix(in srgb, var(--zone-color) 38%, transparent);
+  box-shadow:
+    0 0 18px color-mix(in srgb, var(--zone-color) 15%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.zone-tag-title {
+  font-size: 10px;
+  font-weight: 780;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--zone-color) 62%, white 38%);
+}
+
+.zone-tag-sub {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9.5px;
+  font-weight: 520;
+  color: var(--muted);
+}
+
+.zone-tag.active .zone-tag-sub {
+  color: var(--ink-soft);
+}
+
+/* Floating thoughts above hunters */
+.hunter-thought {
+  --hunter-color: #6fe3ff;
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 236px;
+  padding: 5px 10px 6px;
+  border-radius: 11px 11px 11px 3px;
+  background: rgba(6, 11, 22, 0.82);
+  border: 1px solid color-mix(in srgb, var(--hunter-color) 36%, transparent);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.34),
+    0 0 16px color-mix(in srgb, var(--hunter-color) 14%, transparent);
+  font-size: 10.5px;
+  line-height: 1.38;
+  font-style: italic;
+  color: var(--ink-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.28s ease,
+    border-color 0.3s ease,
+    background-color 0.3s ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+  white-space: normal;
+}
+
+.hunter-thought::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: rgba(6, 11, 22, 0.82);
+  border-right: 1px solid color-mix(in srgb, var(--hunter-color) 36%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--hunter-color) 36%, transparent);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.hunter-thought.fresh {
+  background: rgba(10, 18, 36, 0.92);
+  border-color: color-mix(in srgb, var(--hunter-color) 78%, white 22%);
+}
+
+/* Inter-agent communication bubbles */
+.chat-bubble {
+  --bubble-accent: #ffd166;
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 160px;
+  max-width: 276px;
+  padding: 8px 11px 9px;
+  border-radius: 13px;
+  background: rgba(7, 12, 24, 0.92);
+  border: 1px solid color-mix(in srgb, var(--bubble-accent) 44%, transparent);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.44),
+    0 0 22px color-mix(in srgb, var(--bubble-accent) 15%, transparent);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  will-change: transform, opacity;
+  pointer-events: none;
+  white-space: normal;
+}
+
+.chat-bubble.show {
+  opacity: 1;
+}
+
+.chat-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  background: rgba(7, 12, 24, 0.92);
+  border-right: 1px solid color-mix(in srgb, var(--bubble-accent) 44%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--bubble-accent) 44%, transparent);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.chat-bubble.from-coordinator {
+  --bubble-accent: #f5f8ff;
+}
+
+.chat-bubble.from-hunter {
+  --bubble-accent: #ffd166;
+}
+
+.chat-bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9px;
+  font-weight: 780;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--bubble-accent);
+}
+
+.chat-bubble-arrow {
+  opacity: 0.7;
+}
+
+.chat-bubble-to {
+  color: var(--ink-soft);
+}
+
+.chat-bubble-title {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.chat-bubble-body {
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Coordinator card inside the drawer */
+.coordinator-card {
+  --coord-color: #c9b3ff;
+  margin: 0 0 12px;
+  padding: 10px 11px 9px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--coord-color) 28%, transparent);
+  background: linear-gradient(135deg, rgba(21, 19, 50, 0.72), rgba(8, 12, 24, 0.64));
+  box-shadow: inset 0 0 24px color-mix(in srgb, var(--coord-color) 7%, transparent);
+}
+
+.coordinator-card.council-on {
+  border-color: color-mix(in srgb, var(--coord-color) 52%, transparent);
+  box-shadow:
+    inset 0 0 26px color-mix(in srgb, var(--coord-color) 12%, transparent),
+    0 0 20px color-mix(in srgb, #7da6ff 12%, transparent);
+}
+
+.coordinator-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coordinator-card-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--coord-color);
+  box-shadow: 0 0 8px var(--coord-color);
+}
+
+.coordinator-card-name {
+  font-size: 10.5px;
+  font-weight: 760;
+  letter-spacing: 0.09em;
+  color: #f2edff;
+}
+
+.coordinator-card-phase {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.coordinator-card-action {
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.coordinator-card-meta {
+  margin: 5px 0 0;
+  font-size: 9.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coordinator-card.council-on .coordinator-card-meta {
+  color: #cfd9ff;
+}
+
+.roster-record {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Free-fly camera HUD */
+.freecam-help {
+  position: absolute;
+  left: 50%;
+  bottom: 74px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 7px 13px;
+  max-width: min(640px, calc(100vw - 48px));
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(6, 10, 20, 0.8);
+  border: 1px solid rgba(186, 210, 255, 0.16);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.freecam-keyhint {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.freecam-help kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(186, 210, 255, 0.12);
+  border: 1px solid rgba(186, 210, 255, 0.22);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.freecam-exit {
+  margin-left: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(186, 210, 255, 0.2);
+  background: rgba(13, 21, 40, 0.85);
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.freecam-exit:hover {
+  background: rgba(28, 44, 76, 0.9);
+}
+
+.glyph-chat {
+  position: relative;
+  width: 10px;
+  height: 8px;
+  border-radius: 3px;
+  border: 1.5px solid var(--claim);
+}
+
+.glyph-chat::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  bottom: -4px;
+  width: 4px;
+  height: 4px;
+  border-left: 1.5px solid var(--claim);
+  border-bottom: 1.5px solid var(--claim);
+  transform: skewY(-25deg);
+}
+
+#app.mode-fly #scene {
+  cursor: crosshair;
+}
+
+#app.mode-fly #scene:active {
+  cursor: grabbing;
+}
+
+@media (max-width: 860px) {
+  .side-panel {
+    padding-top: 20px;
+  }
+
+  .drawer-reopen {
+    top: 58px;
+    right: 12px;
+    padding: 7px 10px;
+    font-size: 10px;
+  }
+
+  .freecam-help {
+    bottom: 43vh;
+    font-size: 9.5px;
+    gap: 5px 9px;
+    padding: 6px 9px;
+  }
+
+  .zone-tag {
+    max-width: 160px;
+    padding: 4px 8px 5px;
+  }
+
+  .zone-tag-title {
+    font-size: 9px;
+  }
+
+  .zone-tag-sub {
+    max-width: 140px;
+    font-size: 8.5px;
+  }
+
+  .hunter-thought {
+    max-width: 180px;
+    font-size: 9.5px;
+  }
+
+  .chat-bubble {
+    max-width: 220px;
+    min-width: 130px;
+  }
+
+  .coordinator-tag-action {
+    max-width: 220px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-panel,
+  .drawer-handle,
+  .sidebar,
+  .hunter-thought,
+  .chat-bubble,
+  .zone-tag,
+  .coordinator-tag,
+  .council-orb-tag {
+    transition-duration: 0.01ms;
+  }
+}

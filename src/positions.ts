@@ -117,6 +117,11 @@ export function sectorHome(hunterIndex: number): XZ {
   return { x: Math.sin(center) * radius, z: Math.cos(center) * radius };
 }
 
+export function zonePoint(centerDeg: number, radius: number): XZ {
+  const angle = (centerDeg * Math.PI) / 180;
+  return { x: Math.sin(angle) * radius, z: Math.cos(angle) * radius };
+}
+
 export function archivePoint(id: number, program: string): XZ {
   const cluster = mulberry32(hashString(`program:${program.toLowerCase()}`));
   const baseAngle = cluster() * Math.PI * 2;

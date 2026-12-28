@@ -155,6 +155,9 @@ const server = http.createServer((req, res) => {
       t3: snapshot.status.t3,
       tracker: snapshot.status.tracker,
       hunters: snapshot.hunters.length,
+      coordinator: Boolean(snapshot.coordinator),
+      council: snapshot.council.active,
+      zones: snapshot.zones.length,
       seq: snapshot.seq,
     });
   }

@@ -27,6 +27,17 @@
       <div class="warning-banner" id="warning-banner" role="status" hidden></div>
 
       <aside class="side-panel" id="side-panel" aria-label="Hunters and live activity">
+        <button
+          type="button"
+          class="drawer-handle"
+          id="drawer-handle"
+          aria-label="Pull down the hunters drawer to hide it"
+          aria-controls="side-panel"
+          aria-expanded="true"
+          title="Pull down to hide the panel (H)"
+        >
+          <span class="drawer-grip" aria-hidden="true"></span>
+        </button>
         <div class="summary" id="summary">
           <div class="summary-cell">
             <span class="summary-value" id="stat-review">–</span>
@@ -47,6 +58,16 @@
         </div>
         <p class="summary-foot" id="summary-foot">Reading tracker…</p>
 
+        <section class="coordinator-card" id="coordinator-card" aria-label="Coordinator live status">
+          <div class="coordinator-card-top">
+            <span class="coordinator-card-dot" aria-hidden="true"></span>
+            <span class="coordinator-card-name" id="coord-name">COORDINATOR</span>
+            <span class="coordinator-card-phase" id="coord-phase">Connecting…</span>
+          </div>
+          <p class="coordinator-card-action" id="coord-action">Reading coordinator thread…</p>
+          <p class="coordinator-card-meta" id="coord-meta">Council dormant</p>
+        </section>
+
         <div class="panel-heading">
           <h2>Hunters</h2>
           <span id="subagent-total">0 subagents running</span>
@@ -60,12 +81,18 @@
         <ol class="activity-list" id="activity-list"></ol>
       </aside>
 
+      <button type="button" class="drawer-reopen" id="drawer-reopen" aria-label="Show hunters drawer" hidden>
+        <span class="drawer-reopen-grip" aria-hidden="true"></span>
+        <span>Hunters</span>
+      </button>
+
       <section class="inspector" id="inspector" hidden aria-live="polite"></section>
 
       <div class="legend" id="legend" aria-label="Legend">
         <span class="legend-item"><i class="glyph glyph-scout"></i>Scouting</span>
         <span class="legend-item"><i class="glyph glyph-hunt"></i>Hunting</span>
-        <span class="legend-item"><i class="glyph glyph-review"></i>Review</span>
+        <span class="legend-item"><i class="glyph glyph-review"></i>Council</span>
+        <span class="legend-item"><i class="glyph glyph-chat"></i>Handoff</span>
         <span class="legend-item"><i class="glyph glyph-dead"></i>Dead end</span>
         <span class="legend-item"><i class="glyph glyph-claim"></i>Claimable</span>
         <span class="legend-item"><i class="glyph glyph-submit"></i>Submitted</span>
@@ -81,8 +108,18 @@
         <div class="camera-buttons">
           <button type="button" id="btn-auto" class="control-button">Auto tour</button>
           <button type="button" id="btn-overview" class="control-button">Overview</button>
+          <button type="button" id="btn-free" class="control-button" aria-pressed="false">Free cam</button>
         </div>
         <p class="camera-hint" id="camera-hint">Drag to orbit · scroll to zoom</p>
+      </div>
+
+      <div class="freecam-help" id="freecam-help" hidden>
+        <span class="freecam-keyhint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly</span>
+        <span class="freecam-keyhint"><kbd>Q</kbd><kbd>E</kbd> down / up</span>
+        <span><kbd>Drag</kbd> look</span>
+        <span class="freecam-keyhint"><kbd>Shift</kbd> boost</span>
+        <span class="freecam-keyhint"><kbd>Scroll</kbd> speed <b id="freecam-speed">16</b></span>
+        <button type="button" id="freecam-exit" class="freecam-exit">Exit <kbd>Esc</kbd></button>
       </div>
 
       <div class="boot" id="boot">

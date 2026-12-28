@@ -3,6 +3,7 @@ import {
   TargetResolver,
   analyzeProjection,
   cleanText,
+  deriveZoneMeta,
   normalizeTarget,
   phaseForKind,
 } from "./analyze.mjs";
@@ -16,6 +17,8 @@ const STATUS_LABEL = {
 };
 
 const HUNTER_KEYS = ["original", "google2", "google3", "google4"];
+const SECTOR_CENTERS_DEG = [-135, -45, 45, 135];
+const REVIEW_VERDICTS = new Set(["PASS", "pass", "pass "]);
 
 export function hunterKeyForOwner(owner) {
   const text = String(owner || "").toLowerCase();
@@ -81,6 +84,7 @@ export function normalizeBug(bug) {
 function emptyHunter(hunter) {
   return {
     ...hunter,
+    role: hunter.role || "hunter",
     status: "unknown",
     runOrdinal: null,
     runStartedAt: null,
@@ -91,10 +95,144 @@ function emptyHunter(hunter) {
     activeSubagents: [],
     subagentCount: 0,
     lastAction: null,
+    lastMessage: null,
+    thought: null,
     recentActions: [],
     activity: new Array(12).fill(0),
     momentum: 0,
   };
+}
+
+export function hunterRecord(sites, hunterKey) {
+  const record = {
+    total: 0,
+    toReview: 0,
+    deadEnds: 0,
+    claimable: 0,
+    submitted: 0,
+    claimableUsd: 0,
+    submittedUsd: 0,
+  };
+  for (const site of sites) {
+    if (site.archive || site.hunterKey !== hunterKey) continue;
+    record.total += 1;
+    if (site.status === "to_review") record.toReview += 1;
+    else if (site.status === "non-claimable") record.deadEnds += 1;
+    else if (site.status === "claimable") {
+      record.claimable += 1;
+      record.claimableUsd += site.estimateUsd;
+    } else if (site.status === "submitted") {
+      record.submitted += 1;
+      record.submittedUsd += site.estimateUsd;
+    }
+  }
+  record.successRate = record.total ? Math.round(((record.claimable + record.submitted) / record.total) * 100) : 0;
+  return record;
+}
+
+/**
+ * The council only convenes when there is a genuinely promising finding:
+ * a live hunter review on a finding, a claimable finding, a passed to_review
+ * finding, or a claimable submitted finding. Ordinary probes/dead ends never
+ * summon it.
+ */
+export function deriveCouncil(sites, hunters) {
+  const findings = [];
+  const seen = new Set();
+  const byId = new Map(sites.map((site) => [site.id, site]));
+  const add = (entry) => {
+    const key = `${entry.id ?? "live"}:${entry.reason}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    findings.push(entry);
+  };
+  for (const hunter of hunters) {
+    const reviewing =
+      hunter.phase === "review" ||
+      (hunter.activeSubagents || []).some((subagent) => subagent.kind === "review");
+    if (!reviewing) continue;
+    // Only summon the council for a real, still-live finding being reviewed —
+    // reading an old dead-end package or generic review chatter must not.
+    const candidateIds = new Set();
+    if (hunter.focus?.findingId != null) candidateIds.add(Number(hunter.focus.findingId));
+    for (const subagent of hunter.activeSubagents || []) {
+      if (subagent.kind === "review" && subagent.target?.findingId != null) {
+        candidateIds.add(Number(subagent.target.findingId));
+      }
+    }
+    for (const findingId of candidateIds) {
+      const site = byId.get(findingId);
+      if (!site || site.status === "non-claimable") continue;
+      add({
+        key: `finding:${site.id}`,
+        id: site.id,
+        title: site.title,
+        hunterKey: hunter.key,
+        reason: "council-review",
+        live: true,
+        status: site.status,
+        verdict: site.councilVerdict || null,
+      });
+    }
+  }
+  for (const site of sites) {
+    if (site.archive) continue;
+    let reason = null;
+    if (site.status === "claimable") reason = "claimable";
+    else if (site.status === "to_review" && REVIEW_VERDICTS.has(String(site.councilVerdict || ""))) reason = "passed";
+    else if (site.status === "submitted" && String(site.claimable || "").toLowerCase() === "yes") {
+      reason = "submitted-claimable";
+    }
+    if (!reason) continue;
+    add({
+      key: `finding:${site.id}`,
+      id: site.id,
+      title: site.title,
+      hunterKey: site.hunterKey,
+      reason,
+      live: false,
+      status: site.status,
+      verdict: site.councilVerdict || null,
+    });
+  }
+  findings.sort((a, b) => Number(b.live) - Number(a.live) || (b.id || 0) - (a.id || 0));
+  const active = findings.length > 0;
+  const first = findings[0] || null;
+  return {
+    active,
+    state: active ? "convened" : "dormant",
+    reason: first?.reason || null,
+    findings: findings.slice(0, 4),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function buildZones(configHunters, hunterSnapshots, sites) {
+  const byKey = new Map(hunterSnapshots.map((hunter) => [hunter.key, hunter]));
+  const hunterKeys = configHunters.map((hunter) => hunter.key);
+  return configHunters.map((hunter, index) => {
+    const snapshot = byKey.get(hunter.key);
+    const record = hunterRecord(sites, hunter.key);
+    const extra = [
+      snapshot?.focus?.label || "",
+      snapshot?.lastAction?.detail || "",
+      ...(snapshot?.activeSubagents || []).map((subagent) => subagent.title),
+    ];
+    const meta = deriveZoneMeta(hunter.lane, extra);
+    const centerDeg = SECTOR_CENTERS_DEG[index % SECTOR_CENTERS_DEG.length];
+    return {
+      key: `zone:${hunter.key}`,
+      hunterKey: hunter.key,
+      label: meta.label,
+      short: meta.short,
+      domains: meta.domains,
+      color: hunter.color,
+      centerDeg,
+      focus: snapshot?.focus?.label || null,
+      active: snapshot ? snapshot.status === "running" : false,
+      record,
+    };
+  });
 }
 
 function actionToEvent(hunterKey, action) {
@@ -170,6 +308,12 @@ export class HuntEngine {
 
     this.hunterSnapshots = config.hunters.map(emptyHunter);
     this.huntersByKey = new Map(this.hunterSnapshots.map((h) => [h.key, h]));
+    this.coordinatorSnapshot = config.coordinator
+      ? emptyHunter({ ...config.coordinator, role: "coordinator" })
+      : null;
+    this.council = { active: false, state: "dormant", reason: null, findings: [], updatedAt: new Date(this.now()).toISOString() };
+    this.councilSignature = "";
+    this.councilInitialized = false;
 
     this.t3Status = { ok: false, lastOk: null, lastAttempt: null, lastError: null, latencyMs: null };
     this.trackerStatus = { ok: false, lastOk: null, lastAttempt: null, lastError: null, latencyMs: null };
@@ -284,6 +428,7 @@ export class HuntEngine {
         }
       }
       this.findingStates = nextStates;
+      this.refreshCouncil();
       const finished = this.now();
       this.trackerStatus = {
         ok: true,
@@ -305,6 +450,35 @@ export class HuntEngine {
     }
   }
 
+  refreshCouncil() {
+    const next = deriveCouncil(this.sites, this.hunterSnapshots);
+    const signature = `${next.active ? "1" : "0"}|${next.findings
+      .map((finding) => `${finding.key}:${finding.reason}`)
+      .join(",")}`;
+    if (this.councilInitialized && signature !== this.councilSignature && next.active) {
+      const first = next.findings[0];
+      this.addEvent({
+        ts: this.now(),
+        hunterKey: null,
+        kind: "council",
+        label: first?.id ? `Council convened for #${first.id}` : "Council convened",
+        detail: first?.title || "The council is reviewing a promising finding",
+        target:
+          first?.id != null
+            ? {
+                kind: "finding",
+                key: `finding:${first.id}`,
+                label: `#${first.id}`,
+                findingId: first.id,
+              }
+            : null,
+      });
+    }
+    this.council = { ...next, updatedAt: new Date(this.now()).toISOString() };
+    this.councilSignature = signature;
+    this.councilInitialized = true;
+  }
+
   async pollT3() {
     if (this.t3InFlight) return;
     this.t3InFlight = true;
@@ -312,37 +486,46 @@ export class HuntEngine {
     this.t3Status.lastAttempt = new Date(started).toISOString();
     try {
       if (!this.config.hunters.length) throw new Error("no hunters configured");
-      const threadIds = this.config.hunters.map((hunter) => hunter.threadId);
+      const entities = this.config.hunters.map((hunter) => ({ ...hunter, role: "hunter" }));
+      if (this.config.coordinator) {
+        entities.push({ ...this.config.coordinator, role: "coordinator" });
+      }
+      const threadIds = entities.map((entity) => entity.threadId);
       const projections = await this.t3Client.getThreadProjections(threadIds);
       const nowMs = this.now();
       const seedCandidates = [];
       const liveCandidates = [];
       const nextSnapshots = [];
+      let nextCoordinator = this.coordinatorSnapshot;
 
-      for (const hunter of this.config.hunters) {
-        const projection = projections.get(hunter.threadId);
+      for (const entity of entities) {
+        const isCoordinator = entity.role === "coordinator";
+        const previous = isCoordinator
+          ? this.coordinatorSnapshot || emptyHunter(entity)
+          : this.huntersByKey.get(entity.key) || emptyHunter(entity);
+        const projection = projections.get(entity.threadId);
         if (!projection) {
-          const previous = this.huntersByKey.get(hunter.key) || emptyHunter(hunter);
-          nextSnapshots.push({ ...previous, status: "unavailable" });
+          const unavailable = { ...previous, status: "unavailable" };
+          if (isCoordinator) nextCoordinator = unavailable;
+          else nextSnapshots.push(unavailable);
           continue;
         }
         const analyzed = analyzeProjection({
-          hunter,
+          hunter: entity,
           projection,
           resolver: this.resolver,
           nowMs,
         });
 
         for (const action of analyzed.actions) {
-          const keySuffix = action.eventKey;
-          const fullKey = `${hunter.key}:${keySuffix}`;
+          const fullKey = `${entity.key}:${action.eventKey}`;
           if (this.seenKeys.has(fullKey)) continue;
           const suppressed = (action.suppressIfSeen || []).some((other) =>
-            this.seenKeys.has(`${hunter.key}:${other}`),
+            this.seenKeys.has(`${entity.key}:${other}`),
           );
           this.seenKeys.add(fullKey);
           if (suppressed) continue;
-          const candidate = actionToEvent(hunter.key, action);
+          const candidate = actionToEvent(entity.key, action);
           if (!this.seeded) {
             seedCandidates.push(candidate);
           } else {
@@ -354,7 +537,8 @@ export class HuntEngine {
         }
 
         const snapshot = {
-          ...hunter,
+          ...entity,
+          role: entity.role,
           status: analyzed.status,
           runOrdinal: analyzed.runOrdinal,
           runStartedAt: analyzed.runStartedAt,
@@ -365,11 +549,14 @@ export class HuntEngine {
           activeSubagents: analyzed.activeSubagents,
           subagentCount: analyzed.subagentCount,
           lastAction: analyzed.lastAction,
+          lastMessage: analyzed.lastMessage,
+          thought: analyzed.thought,
           recentActions: analyzed.recentActions,
           activity: analyzed.activity,
           momentum: analyzed.momentum,
         };
-        nextSnapshots.push(snapshot);
+        if (isCoordinator) nextCoordinator = snapshot;
+        else nextSnapshots.push(snapshot);
       }
 
       if (!this.seeded) {
@@ -387,10 +574,12 @@ export class HuntEngine {
         let selected = [];
         for (const list of byHunter.values()) {
           list.sort((a, b) => a.ts - b.ts);
-          selected.push(...list.slice(-3));
+          // Keep coordinator chatter lighter than hunter actions.
+          const limit = list[0]?.hunterKey === "coordinator" ? 2 : 3;
+          selected.push(...list.slice(-limit));
         }
         selected.sort((a, b) => a.ts - b.ts);
-        if (selected.length > 12) selected = selected.slice(-12);
+        if (selected.length > 14) selected = selected.slice(-14);
         for (const event of selected) this.addEvent(event);
       }
 
@@ -402,6 +591,8 @@ export class HuntEngine {
 
       this.hunterSnapshots = nextSnapshots;
       this.huntersByKey = new Map(nextSnapshots.map((hunter) => [hunter.key, hunter]));
+      if (this.coordinatorSnapshot) this.coordinatorSnapshot = nextCoordinator;
+      this.refreshCouncil();
       const finished = this.now();
       this.t3Status = {
         ok: true,
@@ -457,19 +648,33 @@ export class HuntEngine {
     const now = this.now();
     const status = this.statusView(now);
     const activeHunters = this.hunterSnapshots.filter((hunter) => hunter.status === "running").length;
+    const hunters = this.hunterSnapshots.map((hunter) => ({
+      ...hunter,
+      record: hunterRecord(this.sites, hunter.key),
+    }));
+    const coordinator = this.coordinatorSnapshot
+      ? {
+          ...this.coordinatorSnapshot,
+          record: hunterRecord(this.sites, this.coordinatorSnapshot.key),
+        }
+      : null;
     return {
       instanceId: this.instanceId,
       startedAt: this.startedAt,
       generatedAt: new Date(now).toISOString(),
       seq: this.seq,
       status,
-      hunters: this.hunterSnapshots,
+      hunters,
+      coordinator,
+      zones: buildZones(this.config.hunters, this.hunterSnapshots, this.sites),
+      council: this.council,
       sites: this.sites,
       summary: {
         ...this.summary,
         activeHunters,
-        hunterCount: this.hunterSnapshots.length,
-        activeSubagents: this.hunterSnapshots.reduce((sum, hunter) => sum + (hunter.subagentCount || 0), 0),
+        hunterCount: hunters.length,
+        activeSubagents: hunters.reduce((sum, hunter) => sum + (hunter.subagentCount || 0), 0),
+        councilActive: this.council.active,
       },
       events: this.events,
     };

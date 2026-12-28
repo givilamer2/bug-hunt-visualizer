@@ -6,6 +6,7 @@ import {
   classifyCommand,
   classifyText,
   cleanText,
+  deriveZoneMeta,
   extractDomains,
   extractRepos,
 } from "../server/analyze.mjs";
@@ -160,4 +161,80 @@ test("cleanText strips terminal escapes and clamps length", () => {
   const text = cleanText("\u001b[31mhello\u001b[0m\nworld   again", 20);
   assert.equal(text, "hello world again");
   assert.ok(cleanText("x".repeat(50), 10).length <= 10);
+});
+
+test("deriveZoneMeta maps hunter lanes to accurate hunting domains", () => {
+  assert.equal(deriveZoneMeta("Chrome Extensions VRP").label, "Chrome Extensions");
+  assert.equal(deriveZoneMeta("Android BBP").label, "Android");
+  assert.equal(deriveZoneMeta("Cloud OSS & developer tooling").label, "Cloud OSS & DevTools");
+  assert.equal(deriveZoneMeta("Consumer & Workspace web").label, "Workspace & Web");
+  assert.equal(deriveZoneMeta("Cloud docs & AI surfaces").label, "AI & Cloud Docs");
+  assert.equal(deriveZoneMeta("Payments and ads").label, "Payments and ads");
+  const meta = deriveZoneMeta("Chrome Extensions VRP", ["Perfetto UI ui.perfetto.dev"]);
+  assert.ok(meta.domains.includes("Chrome Extensions"));
+  assert.equal(
+    deriveZoneMeta("Cloud OSS & developer tooling", ["gemini-cli repo", "api.osv.dev"]).label,
+    "Cloud OSS & DevTools",
+  );
+  assert.equal(deriveZoneMeta("Bug bounty recon", ["chrome extension manifest"]).label, "Chrome Extensions");
+});
+
+test("analyzeProjection exposes latest thought and detects coordinator handoff messages", () => {
+  const resolver = new TargetResolver();
+  resolver.update(sites);
+  const hunter = { key: "google2", name: "Google 2", threadId: "thread:b" };
+  const now = Date.parse("2026-12-28T10:00:20Z");
+  const projection = {
+    thread: { id: "thread:b", updatedAt: "2026-12-28T10:00:15Z" },
+    runs: [{ id: "run:1", ordinal: 2, status: "running", startedAt: "2026-12-28T09:50:00Z" }],
+    subagents: [],
+    visibleTurnItems: [
+      wrapper(
+        {
+          id: "m1",
+          threadId: "thread:b",
+          type: "assistant_message",
+          status: "completed",
+          text: "Final-outcome message to coordinator for #175: FAIL, folder pushed.",
+          completedAt: "2026-12-28T10:00:10Z",
+        },
+        1,
+      ),
+    ],
+  };
+  const result = analyzeProjection({ hunter, projection, resolver, nowMs: now });
+  assert.equal(result.lastAction.kind, "handoff");
+  assert.match(result.lastAction.label, /Reporting #175/);
+  assert.ok(result.thought && result.thought.text.includes("Final-outcome"));
+});
+
+test("analyzeProjection flavours coordinator activity for the centrepiece", () => {
+  const resolver = new TargetResolver();
+  resolver.update(sites);
+  const coordinator = { key: "coordinator", role: "coordinator", threadId: "thread:c" };
+  const now = Date.parse("2026-12-28T10:00:20Z");
+  const projection = {
+    thread: { id: "thread:c", updatedAt: "2026-12-28T10:00:15Z" },
+    runs: [{ id: "run:c", ordinal: 2, status: "running", startedAt: "2026-12-28T09:50:00Z" }],
+    subagents: [],
+    visibleTurnItems: [
+      wrapper(
+        {
+          id: "c1",
+          threadId: "thread:c",
+          type: "command_execution",
+          status: "completed",
+          exitCode: 0,
+          input: "python3 bug-tracker/tracker_db.py status-set --id 156 finalizing record",
+          completedAt: "2026-12-28T10:00:10Z",
+        },
+        1,
+      ),
+    ],
+  };
+  const result = analyzeProjection({ hunter: coordinator, projection, resolver, nowMs: now });
+  assert.equal(result.role, "coordinator");
+  assert.equal(result.lastAction.kind, "hunt");
+  assert.match(result.lastAction.label, /Finalizing #156/);
+  assert.equal(result.phase, "hunting");
 });

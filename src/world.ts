@@ -13,22 +13,26 @@ import {
   sitePoint,
   targetPoint,
   terrainHeight,
+  zonePoint,
 } from "./positions";
 import {
   normalizePhase,
+  type CouncilState,
   type HuntEvent,
   type HuntSnapshot,
   type Hunter,
   type Phase,
   type Site,
   type SiteStatus,
+  type Zone,
 } from "./types";
 
-export type WorldMode = "auto" | "focus" | "overview" | "free";
+export type WorldMode = "auto" | "focus" | "overview" | "free" | "fly";
 
 export interface WorldCallbacks {
   onModeChange: (mode: WorldMode, label: string) => void;
   onSelectSite: (site: Site) => void;
+  onFreeCamSpeed?: (speed: number) => void;
 }
 
 const BG_HEX = "#04070f";
@@ -52,6 +56,8 @@ const EVENT_LABEL: Record<string, string> = {
   hunt: "Hunting",
   review: "In review",
   deadend: "Dead end",
+  handoff: "Handoff",
+  council: "Council convened",
   finding: "New finding",
   claimable: "Claimable",
   submitted: "Submitted",
@@ -61,10 +67,38 @@ const EVENT_COLOR: Record<string, string> = {
   hunt: "#ff9d4d",
   review: "#b695ff",
   deadend: "#ff4766",
+  handoff: "#ffd166",
+  council: "#c9b3ff",
   finding: "#6fe3ff",
   claimable: "#ffd166",
   submitted: "#fff0c2",
 };
+const COUNCIL_GEMINI_COLOR = "#4a8dff";
+const COUNCIL_ASTRA_COLOR = "#f5f8ff";
+const COORDINATOR_FALLBACK_COLOR = "#c9b3ff";
+
+interface CouncilOrb {
+  group: THREE.Group;
+  meshMaterial: THREE.MeshBasicMaterial;
+  glowMaterial: THREE.SpriteMaterial;
+  ringMaterial: THREE.MeshBasicMaterial;
+  label: HTMLDivElement;
+  phase: number;
+  speed: number;
+  radius: number;
+  tilt: number;
+  color: string;
+}
+
+interface ZoneView {
+  zone: Zone;
+  lineMaterials: THREE.LineBasicMaterial[];
+  markerMaterials: THREE.MeshBasicMaterial[];
+  label: HTMLDivElement;
+  labelTitle: HTMLDivElement;
+  labelSub: HTMLDivElement;
+  anchor: THREE.Vector3;
+}
 const STATUS_COLOR: Record<SiteStatus, string> = {
   "to_review": "#ff9d4d",
   "non-claimable": "#ff4766",
@@ -296,6 +330,15 @@ interface Callout {
   hunterKey: string | null;
 }
 
+interface ChatBubble {
+  element: HTMLDivElement;
+  anchor: THREE.Vector3;
+  expires: number;
+  halfWidth: number;
+  followKey: string | null;
+  followOffset: number;
+}
+
 class RippleEffect implements Effect {
   object: THREE.Group;
   private rings: { mesh: THREE.Mesh; delay: number }[] = [];
@@ -473,6 +516,94 @@ class SparkEffect implements Effect {
   }
 }
 
+class EnergyOrbEffect implements Effect {
+  object: THREE.Group;
+  private outerMaterial: THREE.SpriteMaterial;
+  private innerMaterial: THREE.SpriteMaterial;
+  private from: THREE.Vector3;
+  private to: THREE.Vector3;
+  private control: THREE.Vector3;
+  private elapsed = 0;
+  private duration: number;
+  private onArrive?: () => void;
+  private arrived = false;
+
+  constructor(
+    texture: THREE.Texture,
+    color: THREE.ColorRepresentation,
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    {
+      duration = 1.45,
+      size = 0.9,
+      arc = 3.2,
+      onArrive,
+    }: { duration?: number; size?: number; arc?: number; onArrive?: () => void } = {},
+  ) {
+    this.from = from.clone();
+    this.to = to.clone();
+    this.duration = duration;
+    this.onArrive = onArrive;
+    const distance = this.from.distanceTo(this.to);
+    const control = this.from.clone().add(this.to).multiplyScalar(0.5);
+    control.y += Math.max(1.4, distance * 0.16) + arc;
+    const sideways = new THREE.Vector3(this.to.z - this.from.z, 0, this.from.x - this.to.x).normalize();
+    control.addScaledVector(sideways, arc * 0.35);
+    this.control = control;
+
+    this.object = new THREE.Group();
+    this.outerMaterial = new THREE.SpriteMaterial({
+      map: texture,
+      color: new THREE.Color(color),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outer = new THREE.Sprite(this.outerMaterial);
+    outer.scale.setScalar(size * 2.4);
+    this.innerMaterial = new THREE.SpriteMaterial({
+      map: texture,
+      color: new THREE.Color("#ffffff"),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const inner = new THREE.Sprite(this.innerMaterial);
+    inner.scale.setScalar(size * 1.05);
+    this.object.add(outer, inner);
+    this.object.position.copy(this.from);
+  }
+
+  update(dt: number): boolean {
+    this.elapsed += dt;
+    const t = clamp(this.elapsed / this.duration, 0, 1);
+    const e = easeInOutCubic(t);
+    const oneMinus = 1 - e;
+    this.object.position.set(
+      oneMinus * oneMinus * this.from.x + 2 * oneMinus * e * this.control.x + e * e * this.to.x,
+      oneMinus * oneMinus * this.from.y + 2 * oneMinus * e * this.control.y + e * e * this.to.y,
+      oneMinus * oneMinus * this.from.z + 2 * oneMinus * e * this.control.z + e * e * this.to.z,
+    );
+    const pulse = 1 + Math.sin(t * Math.PI * 5) * 0.12;
+    this.object.scale.setScalar((0.55 + Math.sin(t * Math.PI) * 0.55) * pulse);
+    const fade = t < 0.82 ? 1 : clamp((1 - t) / 0.18, 0, 1);
+    this.outerMaterial.opacity = 0.92 * fade;
+    this.innerMaterial.opacity = 0.95 * fade;
+    if (t >= 1 && !this.arrived) {
+      this.arrived = true;
+      this.onArrive?.();
+    }
+    return t < 1;
+  }
+
+  dispose(): void {
+    this.outerMaterial.dispose();
+    this.innerMaterial.dispose();
+  }
+}
+
 interface HunterEntityInit {
   scene: THREE.Scene;
   overlay: HTMLElement;
@@ -487,6 +618,7 @@ class HunterEntity {
   readonly index: number;
   readonly group: THREE.Group;
   readonly labelElement: HTMLDivElement;
+  readonly thoughtElement: HTMLDivElement;
   readonly identityColor: THREE.Color;
   phaseColor: THREE.Color;
   phase: Phase = "idle";
@@ -544,6 +676,8 @@ class HunterEntity {
   private labelName: HTMLSpanElement;
   private labelPhase: HTMLSpanElement;
   private labelTarget: HTMLSpanElement;
+  private thoughtKey = "";
+  private thoughtFreshTimer = 0;
 
   constructor(init: HunterEntityInit) {
     this.scene = init.scene;
@@ -779,6 +913,13 @@ class HunterEntity {
     this.labelTarget.className = "hunter-tag-target";
     this.labelElement.append(inner, this.labelTarget);
     init.overlay.append(this.labelElement);
+
+    // Floating thought bubble above the hunter's head.
+    this.thoughtElement = document.createElement("div");
+    this.thoughtElement.className = "hunter-thought";
+    this.thoughtElement.style.setProperty("--hunter-color", init.data.color);
+    this.thoughtElement.style.opacity = "0";
+    init.overlay.append(this.thoughtElement);
   }
 
   private hoverPoint(baseX: number, baseZ: number, time: number, out: THREE.Vector3): THREE.Vector3 {
@@ -813,6 +954,26 @@ class HunterEntity {
     this.labelPhase.style.color = PHASE_COLOR[phase];
     this.labelTarget.textContent = hunter.focus ? hunter.focus.label : "Open terrain";
     this.labelElement.style.setProperty("--phase-color", PHASE_COLOR[phase]);
+    this.thoughtElement.style.setProperty("--hunter-color", hunter.color);
+
+    const thought = hunter.thought;
+    const nextThoughtKey = thought?.text ? `${thought.ts || ""}:${thought.text}` : "";
+    if (nextThoughtKey !== this.thoughtKey) {
+      const hadThought = Boolean(this.thoughtKey);
+      this.thoughtKey = nextThoughtKey;
+      this.thoughtElement.textContent = thought?.text || "";
+      this.thoughtElement.title = thought?.text || "";
+      if (thought?.text && hadThought) {
+        this.thoughtElement.classList.remove("fresh");
+        // Restart the subtle update flash.
+        void this.thoughtElement.offsetWidth;
+        this.thoughtElement.classList.add("fresh");
+        window.clearTimeout(this.thoughtFreshTimer);
+        this.thoughtFreshTimer = window.setTimeout(() => {
+          this.thoughtElement.classList.remove("fresh");
+        }, 1400);
+      }
+    }
 
     const changedTarget = focusKey !== this.focusKey || isHub !== this.isHub;
     this.focusKey = focusKey;
@@ -1096,6 +1257,8 @@ class HunterEntity {
 
   dispose(overlay: HTMLElement): void {
     this.labelElement.remove();
+    this.thoughtElement.remove();
+    window.clearTimeout(this.thoughtFreshTimer);
     this.scene.remove(this.group, this.reticle, this.reviewBeam, this.trail);
     this.trail.geometry.dispose();
     this.trailMaterial.dispose();
@@ -1164,7 +1327,22 @@ export class HuntWorld {
   private councilBeamMaterial!: THREE.ShaderMaterial;
   private councilLight!: THREE.PointLight;
   private councilLabel!: HTMLDivElement;
+  private councilBadge!: HTMLSpanElement;
+  private coordinatorNameEl!: HTMLSpanElement;
+  private coordinatorActionEl!: HTMLDivElement;
+  private coordinatorPhaseEl!: HTMLSpanElement;
+  private councilOrbs: CouncilOrb[] = [];
+  private councilOrbsGroup!: THREE.Group;
   private councilPulse = 0;
+  private councilActive = false;
+  private councilState: CouncilState | null = null;
+  private coordinatorData: Hunter | null = null;
+  private coordinatorActivity = 0;
+  private orbEmitTimer = 0;
+  private zoneRoot: THREE.Group | null = null;
+  private zoneViews: ZoneView[] = [];
+  private zoneSignature = "";
+  private panelOpen = true;
   private planet!: THREE.Mesh;
 
   private ownersRoot = new THREE.Group();
@@ -1202,6 +1380,7 @@ export class HuntWorld {
   private hunterSignature = "";
 
   private callouts: Callout[] = [];
+  private chatBubbles: ChatBubble[] = [];
   private _v1 = new THREE.Vector3();
   private _v2 = new THREE.Vector3();
   private nextSwitchAt = 0;
@@ -1213,6 +1392,20 @@ export class HuntWorld {
   private directorOverride: DirectorShot | null = null;
   private overviewStart = 0;
   private disposed = false;
+
+  // Free-fly camera state.
+  private flyYaw = 0;
+  private flyPitch = 0;
+  private flySpeed = 16;
+  private flyLooking = false;
+  private flyLast = { x: 0, y: 0 };
+  private keys = new Set<string>();
+  private _flyForward = new THREE.Vector3();
+  private _flyRight = new THREE.Vector3();
+  private _flyMove = new THREE.Vector3();
+  private _flyUp = new THREE.Vector3(0, 1, 0);
+  private _zoneVec = new THREE.Vector3();
+  private _orbVec = new THREE.Vector3();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -1258,9 +1451,9 @@ export class HuntWorld {
     this.controls.rotateSpeed = 0.55;
     this.controls.zoomSpeed = 0.8;
     this.controls.addEventListener("start", () => {
-      if (this.mode !== "free") {
+      if (this.mode !== "free" && this.mode !== "fly") {
         this.directorOverride = null;
-        this.setModeState("free", "Free camera");
+        this.setModeState("free", "Free orbit");
       }
     });
 
@@ -1836,35 +2029,35 @@ export class HuntWorld {
     this.scene.add(group);
 
     const dais = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.15, 4.6, 0.48, 48),
+      new THREE.CylinderGeometry(4.15, 4.7, 0.5, 48),
       new THREE.MeshStandardMaterial({
         color: "#0a1120",
-        metalness: 0.6,
-        roughness: 0.32,
-        emissive: new THREE.Color("#120f33"),
-        emissiveIntensity: 0.6,
+        metalness: 0.62,
+        roughness: 0.3,
+        emissive: new THREE.Color("#1a1536"),
+        emissiveIntensity: 0.72,
       }),
     );
-    dais.position.y = 0.24;
+    dais.position.y = 0.25;
     group.add(dais);
 
     const rimMaterial = new THREE.MeshBasicMaterial({
-      color: new THREE.Color("#a78cff"),
+      color: new THREE.Color("#d3c6ff"),
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(4.32, 0.055, 8, 128), rimMaterial);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(4.34, 0.06, 8, 128), rimMaterial);
     rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.5;
+    rim.position.y = 0.52;
     group.add(rim);
     const groundRing = new THREE.Mesh(
-      new THREE.RingGeometry(4.9, 5.08, 80),
+      new THREE.RingGeometry(4.95, 5.16, 88),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color("#9b83ff"),
+        color: new THREE.Color("#b9a7ff"),
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.46,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -1873,80 +2066,230 @@ export class HuntWorld {
     groundRing.rotation.x = -Math.PI / 2;
     groundRing.position.y = 0.06;
     group.add(groundRing);
-
-    this.councilCrystal = new THREE.Group();
-    this.councilCrystal.position.y = 6.3;
-    group.add(this.councilCrystal);
-    this.councilCrystalPosition = new THREE.Vector3(0, plazaY + 6.3, 0);
-
-    this.councilCoreMaterial = new THREE.MeshStandardMaterial({
-      color: "#14122e",
-      emissive: new THREE.Color("#7a65ff"),
-      emissiveIntensity: 0.95,
-      metalness: 0.45,
-      roughness: 0.22,
-      flatShading: true,
-    });
-    const crystalMesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.42, 0), this.councilCoreMaterial);
-    crystalMesh.scale.set(1, 2.25, 1);
-    this.councilCrystal.add(crystalMesh);
-    const crystalWire = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.76, 0),
+    const groundRingBlue = new THREE.Mesh(
+      new THREE.RingGeometry(5.32, 5.42, 72, 1, 0, Math.PI),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color("#b7a4ff"),
-        wireframe: true,
+        color: new THREE.Color(COUNCIL_GEMINI_COLOR),
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.4,
+        side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
-    crystalWire.scale.set(1, 2.25, 1);
+    groundRingBlue.rotation.x = -Math.PI / 2;
+    groundRingBlue.position.y = 0.05;
+    group.add(groundRingBlue);
+    const groundRingWhite = new THREE.Mesh(
+      new THREE.RingGeometry(5.32, 5.42, 72, 1, Math.PI, Math.PI),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(COUNCIL_ASTRA_COLOR),
+        transparent: true,
+        opacity: 0.4,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    groundRingWhite.rotation.x = -Math.PI / 2;
+    groundRingWhite.position.y = 0.05;
+    group.add(groundRingWhite);
+
+    // The coordinator is the centrepiece: a tall armillary construct at plaza centre.
+    this.councilCrystal = new THREE.Group();
+    this.councilCrystal.position.y = 6.4;
+    group.add(this.councilCrystal);
+    this.councilCrystalPosition = new THREE.Vector3(0, plazaY + 6.4, 0);
+
+    this.councilCoreMaterial = new THREE.MeshStandardMaterial({
+      color: "#14142e",
+      emissive: new THREE.Color("#8e79ff"),
+      emissiveIntensity: 1.0,
+      metalness: 0.48,
+      roughness: 0.2,
+      flatShading: true,
+    });
+    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.34, 1), this.councilCoreMaterial);
+    coreMesh.scale.set(1, 1.85, 1);
+    this.councilCrystal.add(coreMesh);
+    const crystalWire = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(2.02, 1),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color("#cfc2ff"),
+        wireframe: true,
+        transparent: true,
+        opacity: 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    crystalWire.scale.set(1, 1.72, 1);
     this.councilCrystal.add(crystalWire);
     const crystalGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: this.glowTexture,
-        color: new THREE.Color("#9d8cff"),
+        color: new THREE.Color("#b7a4ff"),
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.22,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        fog: false,
       }),
     );
-    crystalGlow.scale.set(7, 7, 1);
+    crystalGlow.scale.set(8.5, 8.5, 1);
     this.councilCrystal.add(crystalGlow);
 
-    const ringRadii = [3.1, 3.7, 4.3];
+    // Four slender attendant pylons frame the central coordinator.
+    const pylonPositions = [0, 1, 2, 3].map((i) => {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      return new THREE.Vector3(Math.cos(a) * 3.55, 0, Math.sin(a) * 3.55);
+    });
+    for (let i = 0; i < pylonPositions.length; i += 1) {
+      const p = pylonPositions[i];
+      const pylon = new THREE.Mesh(
+        new THREE.ConeGeometry(0.34, 2.3 + (i % 2) * 0.45, 4),
+        new THREE.MeshStandardMaterial({
+          color: "#14162e",
+          emissive: new THREE.Color(i % 2 === 0 ? "#8d7bff" : "#5f9cff"),
+          emissiveIntensity: 0.9,
+          metalness: 0.45,
+          roughness: 0.3,
+          flatShading: true,
+        }),
+      );
+      pylon.position.set(p.x, 1.65, p.z);
+      pylon.rotation.y = Math.PI / 4;
+      group.add(pylon);
+    }
+
+    const ringRadii = [2.75, 3.55, 4.35];
     for (let i = 0; i < ringRadii.length; i += 1) {
       const material = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(i % 2 === 0 ? "#b8a5ff" : "#8fdcff"),
+        color: new THREE.Color([COUNCIL_ASTRA_COLOR, "#a99bff", COUNCIL_GEMINI_COLOR][i]),
         transparent: true,
-        opacity: 0.55 - i * 0.09,
+        opacity: 0.5 - i * 0.08,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadii[i], 0.04, 8, 96), material);
-      ring.rotation.set(0.7 + i * 0.6, i * 0.9, i * 0.4);
-      ring.position.y = 6.3;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadii[i], 0.036, 8, 96), material);
+      ring.rotation.set(0.72 + i * 0.58, i * 0.9, i * 0.4);
+      ring.position.y = 6.4;
       group.add(ring);
       this.councilRings.push(ring);
       this.councilRingMaterials.push(material);
     }
 
-    this.councilBeamMaterial = makeBeamMaterial("#9a85ff", 2.4);
-    this.councilBeamMaterial.uniforms.uOpacity.value = 0.16;
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.65, 19, 24, 1, true), this.councilBeamMaterial);
-    beam.position.y = 11;
+    this.councilBeamMaterial = makeBeamMaterial("#c7b7ff", 2.5);
+    this.councilBeamMaterial.uniforms.uOpacity.value = 0.17;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 1.85, 21, 24, 1, true), this.councilBeamMaterial);
+    beam.position.y = 12;
     group.add(beam);
 
-    this.councilLight = new THREE.PointLight(new THREE.Color("#9b86ff"), 16, 24, 2);
+    this.councilLight = new THREE.PointLight(new THREE.Color("#b7a4ff"), 18, 26, 2);
     this.councilLight.position.set(0, 7, 0);
     group.add(this.councilLight);
 
+    // Coordinator live label.
     this.councilLabel = document.createElement("div");
-    this.councilLabel.className = "hub-tag";
-    this.councilLabel.textContent = "Council";
+    this.councilLabel.className = "coordinator-tag";
+    const inner = document.createElement("div");
+    inner.className = "coordinator-tag-inner";
+    const dot = document.createElement("span");
+    dot.className = "coordinator-tag-dot";
+    const name = document.createElement("span");
+    name.className = "coordinator-tag-name";
+    name.textContent = "COORDINATOR";
+    this.coordinatorNameEl = name;
+    this.coordinatorPhaseEl = document.createElement("span");
+    this.coordinatorPhaseEl.className = "coordinator-tag-phase";
+    this.coordinatorPhaseEl.textContent = "Coordinating";
+    this.councilBadge = document.createElement("span");
+    this.councilBadge.className = "coordinator-tag-council";
+    this.councilBadge.hidden = true;
+    inner.append(dot, name, this.coordinatorPhaseEl, this.councilBadge);
+    this.coordinatorActionEl = document.createElement("div");
+    this.coordinatorActionEl.className = "coordinator-tag-action";
+    this.coordinatorActionEl.textContent = "Awaiting live coordinator feed";
+    this.councilLabel.append(inner, this.coordinatorActionEl);
     this.overlay.append(this.councilLabel);
+
+    // The council: two energy orbs orbiting the coordinator, only when convened.
+    this.councilOrbsGroup = new THREE.Group();
+    this.councilOrbsGroup.position.y = 6.4;
+    this.councilOrbsGroup.visible = false;
+    group.add(this.councilOrbsGroup);
+    const orbDefs = [
+      {
+        color: COUNCIL_GEMINI_COLOR,
+        label: "GEMINI",
+        phase: 0,
+        speed: 1.12,
+        radius: 3.2,
+        tilt: 0.32,
+      },
+      {
+        color: COUNCIL_ASTRA_COLOR,
+        label: "ASTRA",
+        phase: Math.PI * 0.9,
+        speed: -0.82,
+        radius: 3.85,
+        tilt: -0.26,
+      },
+    ];
+    const orbGeo = new THREE.SphereGeometry(0.54, 24, 18);
+    for (const def of orbDefs) {
+      const orbGroup = new THREE.Group();
+      const meshMaterial = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(def.color),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(orbGeo, meshMaterial);
+      orbGroup.add(mesh);
+      const glowMaterial = new THREE.SpriteMaterial({
+        map: this.glowTexture,
+        color: new THREE.Color(def.color),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const glow = new THREE.Sprite(glowMaterial);
+      glow.scale.set(4.2, 4.2, 1);
+      orbGroup.add(glow);
+      const ringMaterial = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(def.color),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.02, 0.032, 8, 56), ringMaterial);
+      ring.rotation.set(1.1, 0.4, 0.3);
+      orbGroup.add(ring);
+      this.councilOrbsGroup.add(orbGroup);
+      const label = document.createElement("div");
+      label.className = "council-orb-tag";
+      label.textContent = def.label;
+      label.style.setProperty("--orb-color", def.color);
+      label.style.opacity = "0";
+      this.overlay.append(label);
+      this.councilOrbs.push({
+        group: orbGroup,
+        meshMaterial,
+        glowMaterial,
+        ringMaterial,
+        label,
+        phase: def.phase,
+        speed: def.speed,
+        radius: def.radius,
+        tilt: def.tilt,
+        color: def.color,
+      });
+    }
   }
 
   private clearSites(): void {
@@ -2234,6 +2577,195 @@ export class HuntWorld {
     }
   }
 
+  private ensureZones(zones: Zone[]): void {
+    const signature = zones.map((zone) => `${zone.key}:${zone.centerDeg}:${zone.color}`).join("|");
+    if (signature !== this.zoneSignature) {
+      this.zoneSignature = signature;
+      this.clearZones();
+      const root = new THREE.Group();
+      this.zoneRoot = root;
+      this.scene.add(root);
+      const half = Math.PI / Math.max(2, zones.length) * 0.88;
+      const innerR = 10.6;
+      const outerR = 31.6;
+      const segments = 44;
+      for (const zone of zones) {
+        const center = (zone.centerDeg * Math.PI) / 180;
+        const color = new THREE.Color(zone.color);
+        const lineMaterials: THREE.LineBasicMaterial[] = [];
+        const addLine = (points: THREE.Vector3[], opacity: number) => {
+          const geometry = new THREE.BufferGeometry().setFromPoints(points);
+          const material = new THREE.LineBasicMaterial({
+            color: color.clone(),
+            transparent: true,
+            opacity,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const line = new THREE.Line(geometry, material);
+          line.frustumCulled = false;
+          root.add(line);
+          lineMaterials.push(material);
+        };
+        const arc = (radius: number, start: number, end: number) => {
+          const points: THREE.Vector3[] = [];
+          for (let i = 0; i <= segments; i += 1) {
+            const angle = start + ((end - start) * i) / segments;
+            const x = Math.sin(angle) * radius;
+            const z = Math.cos(angle) * radius;
+            points.push(new THREE.Vector3(x, terrainHeight(x, z) + 0.16, z));
+          }
+          return points;
+        };
+        addLine(arc(outerR, center - half, center + half), 0.62);
+        addLine(arc(innerR, center - half, center + half), 0.38);
+        for (const edge of [center - half, center + half]) {
+          const points: THREE.Vector3[] = [];
+          for (let i = 0; i <= 10; i += 1) {
+            const radius = innerR + ((outerR - innerR) * i) / 10;
+            const x = Math.sin(edge) * radius;
+            const z = Math.cos(edge) * radius;
+            points.push(new THREE.Vector3(x, terrainHeight(x, z) + 0.16, z));
+          }
+          addLine(points, 0.24);
+        }
+        const anchorXZ = zonePoint(zone.centerDeg, 25.6);
+        const groundY = terrainHeight(anchorXZ.x, anchorXZ.z);
+        const markerMaterials: THREE.MeshBasicMaterial[] = [];
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: color.clone(),
+          transparent: true,
+          opacity: 0.6,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1.02, 40), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(anchorXZ.x, groundY + 0.14, anchorXZ.z);
+        root.add(ring);
+        markerMaterials.push(ringMat);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: color.clone(),
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.55, 5.2, 14, 1, true), beamMat);
+        markerBeam.position.set(anchorXZ.x, groundY + 2.7, anchorXZ.z);
+        root.add(markerBeam);
+        markerMaterials.push(beamMat);
+
+        const label = document.createElement("div");
+        label.className = "zone-tag";
+        label.style.setProperty("--zone-color", zone.color);
+        const labelTitle = document.createElement("div");
+        labelTitle.className = "zone-tag-title";
+        const labelSub = document.createElement("div");
+        labelSub.className = "zone-tag-sub";
+        label.append(labelTitle, labelSub);
+        this.overlay.append(label);
+        const anchor = new THREE.Vector3(anchorXZ.x, groundY + 5.4, anchorXZ.z);
+        this.zoneViews.push({
+          zone,
+          lineMaterials,
+          markerMaterials,
+          label,
+          labelTitle,
+          labelSub,
+          anchor,
+        });
+      }
+    }
+    for (const view of this.zoneViews) {
+      const zone = zones.find((candidate) => candidate.key === view.zone.key) || view.zone;
+      view.zone = zone;
+      view.label.style.setProperty("--zone-color", zone.color);
+      view.labelTitle.textContent = zone.label;
+      const sub =
+        zone.focus ||
+        (zone.domains && zone.domains.length ? zone.domains.slice(0, 2).join(" · ") : "") ||
+        (zone.active ? "Hunting" : "Quiet");
+      view.labelSub.textContent = sub;
+      view.label.classList.toggle("active", Boolean(zone.active));
+    }
+  }
+
+  private clearZones(): void {
+    if (this.zoneRoot) {
+      this.scene.remove(this.zoneRoot);
+      this.zoneRoot.traverse((object) => {
+        if (object instanceof THREE.Line) {
+          object.geometry.dispose();
+          (object.material as THREE.Material).dispose();
+        } else if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          (object.material as THREE.Material).dispose();
+        }
+      });
+      this.zoneRoot = null;
+    }
+    for (const view of this.zoneViews) view.label.remove();
+    this.zoneViews = [];
+  }
+
+  private normalizeZones(snapshot: HuntSnapshot): Zone[] {
+    if (snapshot.zones && snapshot.zones.length) return snapshot.zones;
+    const centers = [-135, -45, 45, 135];
+    const emptyRecord = {
+      total: 0,
+      toReview: 0,
+      deadEnds: 0,
+      claimable: 0,
+      submitted: 0,
+      claimableUsd: 0,
+      submittedUsd: 0,
+      successRate: 0,
+    };
+    return snapshot.hunters.map((hunter, index) => ({
+      key: `zone:${hunter.key}`,
+      hunterKey: hunter.key,
+      label: hunter.lane || hunter.short,
+      short: hunter.short,
+      domains: [],
+      color: hunter.color,
+      centerDeg: centers[index % 4],
+      focus: hunter.focus?.label || null,
+      active: hunter.status === "running",
+      record: hunter.record || emptyRecord,
+    }));
+  }
+
+  private updateCoordinatorLabel(): void {
+    const coordinator = this.coordinatorData;
+    const color = coordinator?.color || COORDINATOR_FALLBACK_COLOR;
+    this.councilLabel.style.setProperty("--coord-color", color);
+    this.councilCoreMaterial.emissive.set(color);
+    this.councilCoreMaterial.color.set("#16142e");
+    this.coordinatorNameEl.textContent = coordinator?.short || "COORDINATOR";
+    const phase = normalizePhase(coordinator?.phase || "idle");
+    const phaseText = coordinator
+      ? coordinator.status === "running"
+        ? PHASE_LABEL[phase]
+        : "Standing by"
+      : "No live feed";
+    this.coordinatorPhaseEl.textContent = phaseText;
+    this.coordinatorPhaseEl.style.color = PHASE_COLOR[phase];
+    const action = coordinator?.lastAction;
+    this.coordinatorActionEl.textContent = action
+      ? `${action.label}${action.detail ? ` — ${action.detail}` : ""}`
+      : coordinator?.focus
+        ? `Watching ${coordinator.focus.label}`
+        : "Passive · awaiting hunter handoffs";
+    this.coordinatorActionEl.title = this.coordinatorActionEl.textContent;
+    const councilFinding = this.councilState?.active ? this.councilState.findings[0] : null;
+    const councilLabel = councilFinding?.id != null ? `Council #${councilFinding.id}` : "Council convened";
+    this.councilBadge.hidden = !this.councilActive;
+    this.councilBadge.textContent = councilLabel;
+  }
+
   syncSnapshot(snapshot: HuntSnapshot): void {
     const first = this.snapshot === null;
     const instanceChanged = this.instanceId !== snapshot.instanceId;
@@ -2246,6 +2778,17 @@ export class HuntWorld {
     this.sites = snapshot.sites;
     this.siteById = new Map(snapshot.sites.map((site) => [site.id, site]));
     this.hunterIndex = new Map(snapshot.hunters.map((hunter, index) => [hunter.key, index]));
+    const previousCouncilActive = this.councilActive;
+    this.coordinatorData = snapshot.coordinator || null;
+    this.councilState = snapshot.council || null;
+    this.councilActive = Boolean(snapshot.council?.active);
+    this.updateCoordinatorLabel();
+    if (this.councilActive && !previousCouncilActive && !first && !instanceChanged) {
+      const plaza = new THREE.Vector3(0, terrainHeight(0, 0) + 0.14, 0);
+      this.addEffect(new RippleEffect(this.ringGeometry, "#c9b3ff", plaza, { maxScale: 11, duration: 1.8, count: 3, opacity: 0.9 }));
+      this.addEffect(new SparkEffect(this.glowTexture, COUNCIL_GEMINI_COLOR, plaza, { count: 22, speed: 3.4, duration: 1.7, size: 0.55 }));
+      this.addEffect(new SparkEffect(this.glowTexture, COUNCIL_ASTRA_COLOR, plaza, { count: 22, speed: 3.4, duration: 1.7, size: 0.55 }));
+    }
     const hunterSig = snapshot.hunters.map((hunter) => `${hunter.key}:${hunter.color}`).join("|");
     if (hunterSig !== this.hunterSignature) {
       this.hunterSignature = hunterSig;
@@ -2257,6 +2800,7 @@ export class HuntWorld {
       this.siteSignature = siteSig;
       this.rebuildSites();
     }
+    this.ensureZones(this.normalizeZones(snapshot));
 
     for (const hunter of snapshot.hunters) {
       const entity = this.hunters.get(hunter.key);
@@ -2382,16 +2926,109 @@ export class HuntWorld {
     requestAnimationFrame(() => element.classList.add("show"));
   }
 
+  private emitCouncilEnergyTo(target: THREE.Vector3): void {
+    const origin = this.councilCrystalPosition.clone();
+    const ground = new THREE.Vector3(target.x, terrainHeight(target.x, target.z) + 0.12, target.z);
+    const arrive = () => {
+      this.addEffect(
+        new RippleEffect(this.ringGeometry, "#c9d8ff", ground, { maxScale: 4.4, duration: 0.95, count: 1, opacity: 0.55 }),
+      );
+    };
+    this.addEffect(
+      new EnergyOrbEffect(this.glowTexture, COUNCIL_GEMINI_COLOR, origin, target, {
+        duration: 1.1 + Math.random() * 0.25,
+        size: 0.82,
+        arc: 2.2 + Math.random() * 1.4,
+        onArrive: arrive,
+      }),
+    );
+    this.addEffect(
+      new EnergyOrbEffect(this.glowTexture, COUNCIL_ASTRA_COLOR, origin, target, {
+        duration: 1.3 + Math.random() * 0.25,
+        size: 0.76,
+        arc: 1.1 + Math.random() * 1.2,
+      }),
+    );
+  }
+
+  private addChatBubble(
+    event: HuntEvent,
+    fromCoordinator: boolean,
+    anchor: THREE.Vector3,
+    followKey: string | null,
+    followOffset = 4.2,
+  ): void {
+    while (this.chatBubbles.length >= 3) {
+      const old = this.chatBubbles.shift();
+      old?.element.remove();
+    }
+    const hunterName =
+      (event.hunterKey ? this.hunters.get(event.hunterKey)?.data.short : null) ||
+      "Hunter";
+    const site = event.target?.findingId != null ? this.siteById.get(event.target.findingId) : null;
+    const ownerName = site ? this.hunters.get(site.hunterKey)?.data.short || site.owningAgent : null;
+    const coordinatorName = this.coordinatorData?.short || "Coordinator";
+    const fromLabel = fromCoordinator ? coordinatorName : hunterName;
+    const toLabel = fromCoordinator ? ownerName || "Hunters" : coordinatorName;
+    const element = document.createElement("div");
+    element.className = `chat-bubble ${fromCoordinator ? "from-coordinator" : "from-hunter"}`;
+    element.style.setProperty("--bubble-accent", fromCoordinator ? COUNCIL_ASTRA_COLOR : EVENT_COLOR.handoff);
+    const meta = document.createElement("div");
+    meta.className = "chat-bubble-meta";
+    const fromEl = document.createElement("span");
+    fromEl.className = "chat-bubble-from";
+    fromEl.textContent = fromLabel;
+    const arrow = document.createElement("span");
+    arrow.className = "chat-bubble-arrow";
+    arrow.textContent = "→";
+    const toEl = document.createElement("span");
+    toEl.className = "chat-bubble-to";
+    toEl.textContent = toLabel;
+    meta.append(fromEl, arrow, toEl);
+    const title = document.createElement("div");
+    title.className = "chat-bubble-title";
+    title.textContent = event.label;
+    element.append(meta, title);
+    if (event.detail) {
+      const body = document.createElement("div");
+      body.className = "chat-bubble-body";
+      body.textContent = event.detail;
+      element.append(body);
+    }
+    this.overlay.append(element);
+    const width = element.offsetWidth || 230;
+    const duration = 6.8;
+    let stackedOffset = followOffset;
+    if (followKey) {
+      const above = this.chatBubbles.filter((bubble) => bubble.followKey === followKey).length;
+      stackedOffset += above * 3.1;
+    }
+    this.chatBubbles.push({
+      element,
+      anchor: anchor.clone(),
+      expires: this.time + duration,
+      halfWidth: width / 2,
+      followKey,
+      followOffset: stackedOffset,
+    });
+    requestAnimationFrame(() => element.classList.add("show"));
+  }
+
   private handleEvent(event: HuntEvent): void {
     const accent = EVENT_COLOR[event.kind] || EVENT_COLOR.scout;
     const color = new THREE.Color(accent);
+    const isCoordinatorEvent = event.hunterKey === "coordinator";
     const hunterEntity = event.hunterKey ? this.hunters.get(event.hunterKey) : undefined;
-    const targetGround = event.target ? this.eventGroundPoint(event, event.hunterKey) : null;
+    const targetGround =
+      event.target && !isCoordinatorEvent ? this.eventGroundPoint(event, event.hunterKey) : null;
     let ground = targetGround;
     if (!ground && hunterEntity) {
       ground = hunterEntity.group.position
         .clone()
         .setY(terrainHeight(hunterEntity.group.position.x, hunterEntity.group.position.z) + 0.12);
+    }
+    if (isCoordinatorEvent || event.kind === "council") {
+      ground = new THREE.Vector3(0, terrainHeight(0, 0) + 0.14, 0);
     }
 
     let anchor: THREE.Vector3 | null = targetGround ? targetGround.clone() : null;
@@ -2407,6 +3044,14 @@ export class HuntWorld {
         this.addEffect(
           new PillarEffect(this.pillarGeometry, "#ff4766", ground, { height: 8.5, width: 0.85, duration: 1.6, opacity: 0.38 }),
         );
+      } else if (event.kind === "council") {
+        this.addEffect(new RippleEffect(this.ringGeometry, "#c9b3ff", ground, { maxScale: 12.5, duration: 2.0, count: 3, opacity: 0.95 }));
+        this.addEffect(new PillarEffect(this.pillarGeometry, "#d9ccff", ground, { height: 15, width: 1.3, duration: 2.4, opacity: 0.42 }));
+        this.addEffect(new SparkEffect(this.glowTexture, COUNCIL_GEMINI_COLOR, ground, { count: 26, speed: 4.2, duration: 1.8, size: 0.6 }));
+        this.addEffect(new SparkEffect(this.glowTexture, COUNCIL_ASTRA_COLOR, ground, { count: 26, speed: 4.2, duration: 1.9, size: 0.56 }));
+      } else if (event.kind === "handoff") {
+        this.addEffect(new RippleEffect(this.ringGeometry, color, ground, { maxScale: 6.8, duration: 1.3, count: 2, opacity: 0.82 }));
+        this.addEffect(new SparkEffect(this.glowTexture, color, ground, { count: 16, speed: 2.6, duration: 1.5, size: 0.48 }));
       } else if (event.kind === "review") {
         this.addEffect(new RippleEffect(this.ringGeometry, color, ground, { maxScale: 6.5, duration: 1.3, count: 2, opacity: 0.8 }));
         this.addEffect(new PillarEffect(this.pillarGeometry, color, ground, { height: 7.5, width: 0.65, duration: 2.0, opacity: 0.3 }));
@@ -2426,12 +3071,58 @@ export class HuntWorld {
       }
     }
 
-    if (!anchor && hunterEntity) {
+    if (event.kind === "handoff") {
+      if (isCoordinatorEvent) {
+        const site = event.target?.findingId != null ? this.siteById.get(event.target.findingId) : null;
+        const targetEntity = site ? this.hunters.get(site.hunterKey) : undefined;
+        const origin = this.councilCrystalPosition.clone();
+        if (targetEntity) {
+          this.addChatBubble(event, true, targetEntity.group.position.clone(), targetEntity.key, 4.4);
+          this.addEffect(
+            new EnergyOrbEffect(this.glowTexture, "#ffd166", origin, targetEntity.group.position.clone(), {
+              duration: 1.25,
+              size: 0.78,
+              arc: 2.4,
+            }),
+          );
+          this.emitCouncilEnergyTo(targetEntity.group.position.clone());
+        } else {
+          const anchor = origin.clone().add(new THREE.Vector3(0, 2.6, 0));
+          this.addChatBubble(event, true, anchor, null);
+          const recipients = [...this.hunters.values()].filter((entity) => entity.group.visible);
+          if (recipients.length) {
+            this.emitCouncilEnergyTo(recipients[0].group.position.clone());
+          }
+        }
+      } else if (hunterEntity) {
+        this.addEffect(
+          new EnergyOrbEffect(
+            this.glowTexture,
+            "#ffd166",
+            hunterEntity.group.position.clone(),
+            this.councilCrystalPosition.clone(),
+            { duration: 1.35, size: 0.82, arc: 2.6 },
+          ),
+        );
+        this.emitCouncilEnergyTo(hunterEntity.group.position.clone());
+        this.addChatBubble(event, false, hunterEntity.group.position.clone(), event.hunterKey, 4.4);
+      }
+      return;
+    }
+    if (hunterEntity && event.kind === "review") {
+      // Coordinator sends the two council energies (Gemini blue + Astra white) to the working hunter.
+      this.emitCouncilEnergyTo(hunterEntity.group.position.clone());
+    }
+
+    if (isCoordinatorEvent) {
+      anchor = this.councilCrystalPosition.clone();
+      calloutOffsetY = 4.2;
+    } else if (!anchor && hunterEntity) {
       anchor = hunterEntity.group.position.clone().add(new THREE.Vector3(0, 2.7, 0));
       calloutOffsetY = 0;
     }
     if (!anchor) return;
-    const offsetY = event.target?.kind === "hub" ? 6.8 : calloutOffsetY;
+    const offsetY = isCoordinatorEvent ? calloutOffsetY : event.target?.kind === "hub" ? 6.8 : calloutOffsetY;
     this.addCallout(event, anchor, accent, offsetY);
 
     // Camera reacts to live events while the auto tour is running.
@@ -2442,11 +3133,20 @@ export class HuntWorld {
         event.kind === "submitted" ||
         event.kind === "review" ||
         event.kind === "hunt" ||
-        event.kind === "finding";
-      const priority = event.kind === "deadend" || event.kind === "claimable" || event.kind === "submitted";
+        event.kind === "finding" ||
+        event.kind === "council";
+      const priority =
+        event.kind === "deadend" ||
+        event.kind === "claimable" ||
+        event.kind === "submitted" ||
+        event.kind === "council";
       const overrideAlive = this.directorOverride && this.time < this.directorOverride.start + this.directorOverride.duration;
       const sameHunter = this.directorOverride?.hunterKey && this.directorOverride.hunterKey === event.hunterKey;
-      const canTake = !overrideAlive || priority || sameHunter || this.time - this.directorOverride!.start > 3.2;
+      const canTake =
+        !overrideAlive ||
+        priority ||
+        sameHunter ||
+        this.time - (this.directorOverride?.start ?? 0) > 3.2;
       if (important && canTake && this.time - this.lastDirectorEventAt > (priority ? 0.7 : 2.6)) {
         const duration = priority ? 8.8 : 7.5;
         const basePoint = ground ? ground.clone() : anchor.clone();
@@ -2456,16 +3156,16 @@ export class HuntWorld {
         const hunter = event.hunterKey ? this.hunters.get(event.hunterKey) : undefined;
         if (hunter) focusForYaw.copy(hunter.group.position);
         else focusForYaw.copy(basePoint);
-        const preferred = this.currentFocusAngle(event.hunterKey, basePoint);
+        const preferred = event.kind === "council" ? 0.42 : this.currentFocusAngle(event.hunterKey, basePoint);
         this.directorOverride = {
           type: "event",
           hunterKey: event.hunterKey || undefined,
           point: event.target?.kind === "hub" ? undefined : basePoint,
           start: this.time,
-          duration,
+          duration: event.kind === "council" ? 9.5 : duration,
           yaw0: this.safeYaw(preferred, radius, focusForYaw, event.hunterKey || undefined),
-          radius,
-          height,
+          radius: event.kind === "council" ? 18 : radius,
+          height: event.kind === "council" ? 9.4 : height,
           speed: 0.1,
           direction: this.autoCycle % 2 === 0 ? 1 : -1,
           tight: true,
@@ -2517,6 +3217,9 @@ export class HuntWorld {
   }
 
   private enterAuto(initial = false): void {
+    this.controls.enabled = true;
+    this.keys.clear();
+    this.flyLooking = false;
     this.directorOverride = null;
     this.focusHunterKey = null;
     this.autoCycle = initial ? -1 : this.autoCycle;
@@ -2543,16 +3246,80 @@ export class HuntWorld {
 
   focusHunter(key: string): void {
     if (!this.hunters.has(key)) return;
+    this.controls.enabled = true;
+    this.keys.clear();
+    this.flyLooking = false;
     this.focusHunterKey = key;
     this.directorOverride = null;
     this.setModeState("focus", `Following ${this.hunters.get(key)?.data.short || "hunter"}`);
   }
 
   overview(): void {
+    this.controls.enabled = true;
+    this.keys.clear();
+    this.flyLooking = false;
     this.focusHunterKey = null;
     this.directorOverride = null;
     this.overviewStart = this.time;
     this.setModeState("overview", "Overview");
+  }
+
+  setPanelOpen(open: boolean): void {
+    if (this.panelOpen === open) return;
+    this.panelOpen = open;
+    this.updateSize();
+  }
+
+  enterFly(): void {
+    if (this.mode === "fly") return;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    this.flyYaw = Math.atan2(-dir.x, -dir.z);
+    this.flyPitch = Math.asin(clamp(dir.y, -1, 1));
+    this.controls.enabled = false;
+    this.directorOverride = null;
+    this.focusHunterKey = null;
+    this.flyLooking = false;
+    this.camera.rotation.order = "YXZ";
+    this.callbacks.onFreeCamSpeed?.(Math.round(this.flySpeed));
+    this.setModeState("fly", "Free cam");
+  }
+
+  exitFly(): void {
+    if (this.mode !== "fly") return;
+    this.controls.enabled = true;
+    this.keys.clear();
+    this.flyLooking = false;
+    this.enterAuto(false);
+  }
+
+  private updateFlyCamera(dt: number): void {
+    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
+    const forward = this.camera.getWorldDirection(this._flyForward);
+    const right = this._flyRight.crossVectors(forward, this._flyUp).normalize();
+    const move = this._flyMove.set(0, 0, 0);
+    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) move.add(forward);
+    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) move.sub(forward);
+    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) move.add(right);
+    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) move.sub(right);
+    if (this.keys.has("KeyE") || this.keys.has("Space")) move.y += 1;
+    if (this.keys.has("KeyQ")) move.y -= 1;
+    if (move.lengthSq() > 0) {
+      move.normalize();
+      const boost = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+      const speed = this.flySpeed * (boost ? 2.6 : 1);
+      this.camera.position.addScaledVector(move, speed * dt);
+    }
+    const floor = terrainHeight(this.camera.position.x, this.camera.position.z) + 1.1;
+    if (this.camera.position.y < floor) this.camera.position.y = floor;
+    const dist = Math.hypot(this.camera.position.x, this.camera.position.z);
+    if (dist > 128) {
+      const scale = 128 / dist;
+      this.camera.position.x *= scale;
+      this.camera.position.z *= scale;
+    }
+    this.camera.position.y = Math.min(95, this.camera.position.y);
+    this.camera.rotation.set(this.flyPitch, this.flyYaw, 0, "YXZ");
   }
 
   private pickAutoShot(): void {
@@ -2693,6 +3460,7 @@ export class HuntWorld {
     if (this.mode === "auto") this.updateAutoCamera(dt);
     else if (this.mode === "overview") this.updateOverviewCamera(dt);
     else if (this.mode === "focus") this.updateFocusCamera(dt);
+    else if (this.mode === "fly") this.updateFlyCamera(dt);
     else this.controls.update();
   }
 
@@ -2709,20 +3477,61 @@ export class HuntWorld {
   }
 
   private animateCouncil(dt: number): void {
-    const anyReview = [...this.hunters.values()].some((hunter) => hunter.phase === "review");
-    this.councilPulse += ((anyReview ? 1 : 0) - this.councilPulse) * (1 - Math.exp(-dt * 2.5));
-    this.councilCrystal.rotation.y += dt * (0.35 + this.councilPulse * 0.8);
-    this.councilCrystal.position.y = 6.3 + Math.sin(this.time * 1.2) * 0.16;
+    const targetPulse = this.councilActive ? 1 : 0;
+    this.councilPulse += (targetPulse - this.councilPulse) * (1 - Math.exp(-dt * 2.6));
+    const targetActivity =
+      this.coordinatorData?.status === "running" ? 1 : this.coordinatorData ? 0.35 : 0.15;
+    this.coordinatorActivity += (targetActivity - this.coordinatorActivity) * (1 - Math.exp(-dt * 2));
+    const pulse = this.councilPulse;
+    const activity = this.coordinatorActivity;
+
+    this.councilCrystal.rotation.y += dt * (0.28 + activity * 0.45 + pulse * 0.85);
+    this.councilCrystal.position.y = 6.4 + Math.sin(this.time * 1.2) * 0.16;
     this.councilCrystalPosition.set(0, this.councilGroup.position.y + this.councilCrystal.position.y, 0);
-    this.councilRings[0].rotation.x += dt * (0.4 + this.councilPulse * 0.9);
-    this.councilRings[0].rotation.y += dt * (0.35 + this.councilPulse * 0.6);
-    this.councilRings[1].rotation.y -= dt * (0.3 + this.councilPulse * 0.7);
+    this.councilRings[0].rotation.x += dt * (0.4 + activity * 0.35 + pulse * 0.9);
+    this.councilRings[0].rotation.y += dt * (0.35 + pulse * 0.6);
+    this.councilRings[1].rotation.y -= dt * (0.3 + activity * 0.2 + pulse * 0.7);
     this.councilRings[1].rotation.z += dt * 0.25;
     this.councilRings[2].rotation.x += dt * 0.22;
-    this.councilRings[2].rotation.z -= dt * (0.25 + this.councilPulse * 0.5);
-    this.councilCoreMaterial.emissiveIntensity = 0.9 + this.councilPulse * 0.65 + Math.sin(this.time * 2.4) * 0.08;
-    this.councilBeamMaterial.uniforms.uOpacity.value = 0.14 + this.councilPulse * 0.2;
-    this.councilLight.intensity = 16 + this.councilPulse * 22;
+    this.councilRings[2].rotation.z -= dt * (0.25 + pulse * 0.5);
+    this.councilCoreMaterial.emissiveIntensity =
+      0.82 + activity * 0.34 + pulse * 0.7 + Math.sin(this.time * 2.4) * 0.07;
+    this.councilBeamMaterial.uniforms.uOpacity.value = 0.15 + activity * 0.08 + pulse * 0.18;
+    this.councilLight.intensity = 18 + activity * 8 + pulse * 24;
+
+    // Two council energy orbs — Gemini blue and Astra white — orbit the coordinator.
+    this.councilOrbsGroup.visible = pulse > 0.015;
+    for (const orb of this.councilOrbs) {
+      const angle = this.time * orb.speed * (1 + pulse * 0.55) + orb.phase;
+      const x = Math.cos(angle) * orb.radius;
+      const z = Math.sin(angle) * orb.radius * Math.cos(orb.tilt);
+      const y = Math.sin(angle) * orb.radius * Math.sin(orb.tilt) + Math.sin(this.time * 1.6 + orb.phase) * 0.26;
+      orb.group.position.set(x, y, z);
+      orb.group.scale.setScalar(0.35 + 0.65 * pulse);
+      orb.meshMaterial.opacity = 0.92 * pulse;
+      orb.glowMaterial.opacity = 0.74 * pulse;
+      orb.ringMaterial.opacity = 0.55 * pulse;
+      orb.group.rotation.y += dt * 1.2;
+    }
+
+    // While hunters are executing the council process, the coordinator sends
+    // small Gemini-blue + Astra-white energy orbs out to them.
+    this.orbEmitTimer -= dt;
+    if (pulse > 0.3) {
+      const recipients = [...this.hunters.values()].filter(
+        (entity) =>
+          entity.phase === "review" ||
+          (entity.data.activeSubagents || []).some((subagent) => subagent.kind === "review"),
+      );
+      if (recipients.length && this.orbEmitTimer <= 0) {
+        for (const entity of recipients.slice(0, 4)) {
+          this.emitCouncilEnergyTo(entity.group.position.clone());
+        }
+        this.orbEmitTimer = 1.2 + Math.random() * 0.35;
+      }
+    } else {
+      this.orbEmitTimer = 0;
+    }
   }
 
   private animateSites(dt: number): void {
@@ -2773,7 +3582,7 @@ export class HuntWorld {
 
   private updateOverlay(): void {
     const desktop = this.width >= 900;
-    const safeRight = desktop ? this.width - 370 : this.width - 8;
+    const safeRight = desktop ? this.width - (this.panelOpen ? 370 : 24) : this.width - 8;
     const headerRight = desktop ? 350 : 240;
     const headerBottom = desktop ? 150 : 125;
     const drawLabel = (
@@ -2785,7 +3594,7 @@ export class HuntWorld {
       marginY: number,
     ) => {
       const inHeader = rawX < headerRight && rawY < headerBottom;
-      const inPanel = desktop && rawX > safeRight - marginX * 0.4;
+      const inPanel = desktop && this.panelOpen && rawX > safeRight - marginX * 0.4;
       const inEdge = rawY < marginY || rawY > this.height - marginY * 0.6;
       const show = visible && !inHeader && !inPanel && !inEdge && rawX > marginX * 0.5;
       element.style.opacity = show ? "1" : "0";
@@ -2798,17 +3607,49 @@ export class HuntWorld {
       pos.y += 1.75;
       this.projectToScreen(pos, this.labelPos);
       drawLabel(entity.labelElement, this.labelPos.x, this.labelPos.y, entity.group.visible && this.labelPos.visible, 70, 22);
+      const thoughtPos = this._v2.copy(entity.group.position);
+      thoughtPos.y += 2.75;
+      this.projectToScreen(thoughtPos, this.labelPos);
+      const hasThought = Boolean(entity.thoughtElement.textContent);
+      drawLabel(
+        entity.thoughtElement,
+        this.labelPos.x,
+        this.labelPos.y,
+        entity.group.visible && this.labelPos.visible && hasThought,
+        105,
+        28,
+      );
     }
+
+    // Coordinator live label above the central construct.
     const hubPos = this._v2.copy(this.councilCrystalPosition);
-    hubPos.y += 4.4;
+    hubPos.y += 4.5;
     this.projectToScreen(hubPos, this.labelPos);
-    drawLabel(this.councilLabel, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 44, 20);
-    this.councilLabel.style.opacity =
-      this.labelPos.visible &&
-      !(this.labelPos.x < headerRight && this.labelPos.y < headerBottom) &&
-      this.labelPos.y > 20
-        ? "0.86"
-        : "0";
+    drawLabel(this.councilLabel, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 120, 26);
+
+    // Council orb tags (Gemini blue / Astra white), visible only while convened.
+    for (const orb of this.councilOrbs) {
+      orb.group.getWorldPosition(this._orbVec);
+      this._orbVec.y += 0.85;
+      this.projectToScreen(this._orbVec, this.labelPos);
+      const showOrb =
+        this.councilPulse > 0.25 &&
+        this.councilOrbsGroup.visible &&
+        this.labelPos.visible &&
+        !(this.labelPos.x < headerRight && this.labelPos.y < headerBottom) &&
+        !(desktop && this.panelOpen && this.labelPos.x > safeRight - 40) &&
+        this.labelPos.y > 18;
+      orb.label.style.opacity = showOrb ? (clamp(this.councilPulse, 0, 1) * 0.95).toFixed(2) : "0";
+      if (showOrb) {
+        orb.label.style.transform = `translate(${this.labelPos.x.toFixed(1)}px, ${this.labelPos.y.toFixed(1)}px) translate(-50%, -100%)`;
+      }
+    }
+
+    // Domain-zone nameplates placed on the terrain each sector anchors to.
+    for (const view of this.zoneViews) {
+      this.projectToScreen(view.anchor, this.labelPos);
+      drawLabel(view.label, this.labelPos.x, this.labelPos.y, this.labelPos.visible, 95, 24);
+    }
 
     for (let i = this.callouts.length - 1; i >= 0; i -= 1) {
       const callout = this.callouts[i];
@@ -2835,6 +3676,45 @@ export class HuntWorld {
         );
         callout.element.style.visibility = "visible";
         callout.element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+      }
+    }
+
+    for (let i = this.chatBubbles.length - 1; i >= 0; i -= 1) {
+      const bubble = this.chatBubbles[i];
+      if (this.time > bubble.expires) {
+        bubble.element.classList.remove("show");
+        const element = bubble.element;
+        setTimeout(() => element.remove(), 340);
+        this.chatBubbles.splice(i, 1);
+        continue;
+      }
+      let visible = false;
+      if (bubble.followKey) {
+        const entity = this.hunters.get(bubble.followKey);
+        if (entity && entity.group.visible) {
+          this._zoneVec.copy(entity.group.position);
+          this._zoneVec.y += bubble.followOffset;
+          this.projectToScreen(this._zoneVec, this.labelPos);
+          visible = this.labelPos.visible;
+        }
+      } else {
+        this.projectToScreen(bubble.anchor, this.labelPos);
+        visible = this.labelPos.visible;
+      }
+      if (!visible) {
+        bubble.element.style.opacity = "0";
+      } else {
+        bubble.element.style.opacity = "1";
+        const minX = bubble.halfWidth + 12;
+        const maxX = Math.max(minX, safeRight - bubble.halfWidth);
+        const x = clamp(this.labelPos.x, minX, maxX);
+        const y = clamp(
+          this.labelPos.y,
+          x < headerRight + bubble.halfWidth * 0.4 ? headerBottom + 104 : 124,
+          this.height - 26,
+        );
+        bubble.element.style.visibility = "visible";
+        bubble.element.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
       }
     }
   }
@@ -2881,14 +3761,55 @@ export class HuntWorld {
 
   private bindEvents(): void {
     window.addEventListener("resize", this.onResize);
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
     this.canvas.addEventListener("pointerup", this.onPointerUp);
+    this.canvas.addEventListener("pointercancel", this.onPointerUp);
     this.canvas.addEventListener("pointermove", this.onPointerMove);
     this.canvas.addEventListener("pointerleave", this.onPointerLeave);
+    this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
   }
 
   private onResize = (): void => {
     this.updateSize();
+  };
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (this.mode !== "fly") return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+    const handled = new Set([
+      "KeyW",
+      "KeyA",
+      "KeyS",
+      "KeyD",
+      "KeyQ",
+      "KeyE",
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "Space",
+      "ShiftLeft",
+      "ShiftRight",
+    ]);
+    if (!handled.has(event.code)) return;
+    this.keys.add(event.code);
+    if (event.code === "Space" || event.code.startsWith("Arrow")) event.preventDefault();
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    this.keys.delete(event.code);
+  };
+
+  private onWheel = (event: WheelEvent): void => {
+    if (this.mode !== "fly") return;
+    event.preventDefault();
+    const factor = event.deltaY < 0 ? 1.15 : 0.87;
+    this.flySpeed = clamp(this.flySpeed * factor, 2, 72);
+    this.callbacks.onFreeCamSpeed?.(Math.round(this.flySpeed));
   };
 
   private updateSize(): void {
@@ -2896,7 +3817,7 @@ export class HuntWorld {
     this.height = window.innerHeight;
     const aspect = this.width / Math.max(1, this.height);
     this.camera.aspect = aspect;
-    if (this.width >= 900) {
+    if (this.width >= 900 && this.panelOpen) {
       // Leave breathing room for the side panel by nudging the optical centre left.
       const shift = 176;
       this.camera.setViewOffset(this.width + shift * 2, this.height, shift * 2, 0, this.width, this.height);
@@ -2934,10 +3855,31 @@ export class HuntWorld {
   }
 
   private onPointerDown = (event: PointerEvent): void => {
+    if (this.mode === "fly") {
+      this.flyLooking = true;
+      this.flyLast = { x: event.clientX, y: event.clientY };
+      try {
+        this.canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is best-effort.
+      }
+      this.canvas.style.cursor = "grabbing";
+      return;
+    }
     this.pointerDown = { x: event.clientX, y: event.clientY };
   };
 
   private onPointerUp = (event: PointerEvent): void => {
+    if (this.mode === "fly") {
+      this.flyLooking = false;
+      this.canvas.style.cursor = "crosshair";
+      try {
+        this.canvas.releasePointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture may already be released.
+      }
+      return;
+    }
     const moved = Math.hypot(event.clientX - this.pointerDown.x, event.clientY - this.pointerDown.y);
     if (moved > 6 || event.button !== 0) return;
     const site = this.pickSiteAt(event);
@@ -2945,11 +3887,27 @@ export class HuntWorld {
   };
 
   private onPointerMove = (event: PointerEvent): void => {
+    if (this.mode === "fly") {
+      if (this.flyLooking) {
+        const dx = event.clientX - this.flyLast.x;
+        const dy = event.clientY - this.flyLast.y;
+        this.flyLast = { x: event.clientX, y: event.clientY };
+        this.flyYaw -= dx * 0.0032;
+        this.flyPitch = clamp(this.flyPitch - dy * 0.0032, -1.45, 1.45);
+      }
+      this.canvas.style.cursor = this.flyLooking ? "grabbing" : "crosshair";
+      return;
+    }
     const site = this.pickSiteAt(event);
     this.canvas.style.cursor = site ? "pointer" : "grab";
   };
 
   private onPointerLeave = (): void => {
+    if (this.mode === "fly") {
+      this.flyLooking = false;
+      this.canvas.style.cursor = "crosshair";
+      return;
+    }
     this.canvas.style.cursor = "grab";
   };
 
@@ -2957,6 +3915,14 @@ export class HuntWorld {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     window.removeEventListener("resize", this.onResize);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    this.canvas.removeEventListener("wheel", this.onWheel);
+    for (const callout of this.callouts) callout.element.remove();
+    for (const bubble of this.chatBubbles) bubble.element.remove();
+    this.clearZones();
+    for (const orb of this.councilOrbs) orb.label.remove();
+    this.councilLabel?.remove();
     this.controls.dispose();
     this.renderer.dispose();
   }

@@ -88,6 +88,79 @@ const STRONG_DEADEND_RE =
 const REVIEW_RE =
   /\b(council|councils|counciloneshot|council-bounty|ballot|ballots|reviewer|reviewers|re-review|re-reviewing|polish|polished|attest(?:ation|ations|ed)?|oneshot|quorum|eligibility line|bounty-review|deepseek-only|AGREE)\b/i;
 
+const HANDOFF_RE =
+  /\b(final[- ]outcome|hand(?:ing|ed)?[- ]?off to (?:the )?coordinator|message (?:to|for) (?:the )?coordinator|report(?:ing)? (?:to|for) (?:the )?coordinator)\b/i;
+
+const ZONE_RULES = [
+  {
+    key: "chrome",
+    short: "CHROME",
+    label: "Chrome Extensions",
+    re: /\b(chrome|chromium|extensions?|web store|chromewebstore|perfetto)\b/i,
+  },
+  {
+    key: "android",
+    short: "ANDROID",
+    label: "Android",
+    re: /\b(android|aosp|play store|wear os|chromebook|pixel)\b/i,
+  },
+  {
+    key: "ai",
+    short: "AI",
+    label: "AI & Cloud Docs",
+    re: /\b(ai|gemini|deepmind|genai|vertex|llm|bard|flow music)\b/i,
+  },
+  {
+    key: "workspace",
+    short: "WEB",
+    label: "Workspace & Web",
+    re: /\b(workspace|consumer|web|gmail|calendar|drive|docs|sheets|slides|looker|sites|search|maps|public surfaces)\b/i,
+  },
+  {
+    key: "cloud",
+    short: "CLOUD",
+    label: "Cloud OSS & DevTools",
+    re: /\b(cloud|oss|open source|developer|tooling|devtools|firebase|kubernetes|infra|distributed|adk|mcp)\b/i,
+  },
+];
+
+/** Derive an accurate hunting-zone identity from a hunter lane + live target text. */
+export function deriveZoneMeta(lane, extraTexts = []) {
+  const laneText = String(lane || "");
+  const extraSource = extraTexts.map((text) => String(text || "")).join(" ");
+  // The lane is the hunter's program binding and wins over incidental live
+  // target text (e.g. a Cloud OSS hunter probing a Gemini repo stays Cloud OSS).
+  const rule =
+    ZONE_RULES.find((candidate) => candidate.re.test(laneText)) ||
+    ZONE_RULES.find((candidate) => candidate.re.test(extraSource));
+  const domains = [];
+  const pieces = laneText
+    .split(/&|\/|,|\band\b/i)
+    .map((piece) => cleanText(piece, 32))
+    .filter(Boolean);
+  for (const piece of pieces) {
+    if (!domains.some((existing) => existing.toLowerCase() === piece.toLowerCase())) domains.push(piece);
+  }
+  if (rule && !domains.some((existing) => existing.toLowerCase() === rule.label.toLowerCase())) {
+    domains.unshift(rule.label);
+  }
+  if (!rule) {
+    const fallbackLabel = cleanText(laneText, 30) || "Open Terrain";
+    return {
+      key: "other",
+      label: fallbackLabel,
+      short: fallbackLabel.split(/\s+/)[0].slice(0, 10).toUpperCase(),
+      domains: domains.slice(0, 4),
+    };
+  }
+  return {
+    key: rule.key,
+    label: rule.label,
+    short: rule.short,
+    domains: domains.slice(0, 4),
+  };
+}
+
 const SCOUT_RE =
   /\b(probe|probing|probed|fetch|fetching|curl|dig|dns|resolve|resolves|resolved|scan|scanning|enumerat\w*|search\w*|brows\w*|inspect\w*|recon\w*|discover\w*|endpoint|endpoints|subdomain|subdomains|surface|manifest|extension bundle|catalog\w*|download\w*|extract\w*|repositor(?:y|ies)|source code|targets?|looking at|look at|check\w* (?:the )?(?:manifest|bundle|page|site|endpoint|repo))\b/i;
 
@@ -347,6 +420,8 @@ const PHASE_BY_KIND = {
   hunt: "hunting",
   review: "review",
   deadend: "deadend",
+  handoff: "review",
+  council: "review",
   finding: "hunting",
   claimable: "hunting",
   submitted: "hunting",
@@ -365,6 +440,10 @@ function labelFor(kind, target) {
       return named ? `Hunting ${named}` : "Working a lead";
     case "review":
       return named ? `Reviewing ${named}` : "In council review";
+    case "handoff":
+      return named ? `Reporting ${named} to coordinator` : "Reporting to coordinator";
+    case "council":
+      return named ? `Council convened for ${named}` : "Council convened";
     case "deadend":
       return named ? `Dead end at ${named}` : "Hit a dead end";
     default:
@@ -506,7 +585,8 @@ function actionFromItem(item, context) {
     if (status !== "completed") return null;
     const text = String(item.text || "").trim();
     if (!hasMeaningfulText(text)) return null;
-    const kind = classifyText(text);
+    const handoff = type === "assistant_message" && HANDOFF_RE.test(text);
+    const kind = handoff ? "handoff" : classifyText(text);
     const target = actorTarget(resolver.targetsFromText(text, hunter.key));
     const ts = itemTimestamp(item, fallbackTs);
     return {
@@ -525,6 +605,51 @@ function actionFromItem(item, context) {
   }
 
   return null;
+}
+
+function flavorCoordinatorAction(action) {
+  const haystack = `${action.detail || ""} ${action.label || ""}`;
+  const named = action.target?.label;
+  if (action.sourceType === "message") {
+    return {
+      ...action,
+      kind: "handoff",
+      label: named ? `Messaging ${named}` : "Messaging team",
+    };
+  }
+  if (
+    /finaliz|tracker[_ ](?:db|record|state)|status-set|bounty-ops|recorded|approval|upgrade|oneshot-outcome|registering finding|refreshing tracker|updating tracker|updating council/i.test(
+      haystack,
+    )
+  ) {
+    return {
+      ...action,
+      kind: "hunt",
+      label: named ? `Finalizing ${named}` : "Finalizing tracker state",
+    };
+  }
+  if (/verif|attest|ballot|council|oneshot|polish|bounty-review|reviewer/i.test(haystack)) {
+    return {
+      ...action,
+      kind: "review",
+      label: named ? `Verifying ${named}` : "Verifying council package",
+    };
+  }
+  if (/message|reply|notify|alert|telegram|hunter2|hunter message/i.test(haystack)) {
+    return {
+      ...action,
+      kind: "handoff",
+      label: named ? `Messaging ${named}` : "Messaging hunters",
+    };
+  }
+  if (/git push|sync|tracker-sync|origin\/main|origin\/oracle|oracle\/main/i.test(haystack)) {
+    return {
+      ...action,
+      kind: "scout",
+      label: named ? `Syncing ${named}` : "Syncing tracker state",
+    };
+  }
+  return action.kind === "deadend" ? { ...action, kind: "review" } : action;
 }
 
 export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.now() }) {
@@ -546,7 +671,8 @@ export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.n
 
   const actions = [];
   for (const { item, position } of items) {
-    const action = actionFromItem(item, { hunter, resolver, subagentById, nowMs, position });
+    let action = actionFromItem(item, { hunter, resolver, subagentById, nowMs, position });
+    if (action && hunter.role === "coordinator") action = flavorCoordinatorAction(action);
     if (action) actions.push(action);
   }
 
@@ -560,8 +686,8 @@ export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.n
       break;
     }
   }
-  if (!focus && phase === "review") {
-    focus = { kind: "hub", key: "council", label: "Council Chamber" };
+  if (!focus && phase === "review" && hunter.role !== "coordinator") {
+    focus = { kind: "hub", key: "coordinator", label: "Coordinator" };
   }
 
   const activeSubagents = subagents
@@ -569,12 +695,14 @@ export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.n
     .slice(-6)
     .map((s) => {
       const haystack = `${s.title || ""} ${String(s.prompt || "").slice(0, 800)}`;
+      const subTargets = resolver.targetsFromText(haystack, hunter.key);
       return {
         id: String(s.id || ""),
         title: cleanText(s.title || "Subagent task", 80),
         kind: REVIEW_RE.test(haystack) ? "review" : "hunt",
         model: s.model ? String(s.model) : null,
         startedAt: s.startedAt || null,
+        target: subTargets[0] || null,
       };
     });
 
@@ -600,11 +728,36 @@ export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.n
   });
   const recentActions = actions.slice(-8).map(publicAction);
   const lastAction = recentActions.length ? recentActions[recentActions.length - 1] : null;
+  const lastMessageAction = [...actions]
+    .reverse()
+    .find((action) => action.sourceType === "message" || action.sourceType === "subagent");
+  const lastMessage = lastMessageAction
+    ? {
+        ts: lastMessageAction.iso,
+        text: cleanText(lastMessageAction.detail, 180),
+        kind: lastMessageAction.kind,
+      }
+    : null;
+  const thoughtAction = [...actions]
+    .reverse()
+    .find(
+      (action) =>
+        (action.sourceType === "reasoning" || action.sourceType === "message") &&
+        hasMeaningfulText(action.detail),
+    );
+  const thought = thoughtAction
+    ? {
+        ts: thoughtAction.iso,
+        text: cleanText(thoughtAction.detail, 150),
+        kind: thoughtAction.kind,
+      }
+    : null;
 
   const status = latestRun?.status || (thread.status === "running" ? "running" : "idle");
 
   return {
     key: hunter.key,
+    role: hunter.role || "hunter",
     status,
     runOrdinal: latestRun?.ordinal ?? null,
     runStartedAt: latestRun?.startedAt || latestRun?.requestedAt || null,
@@ -617,6 +770,8 @@ export function analyzeProjection({ hunter, projection, resolver, nowMs = Date.n
     actions,
     recentActions,
     lastAction,
+    lastMessage,
+    thought,
     activity: buckets,
     momentum: round(recentCount / 5, 1),
   };

@@ -7,7 +7,16 @@ export interface Target {
   findingId?: number | null;
 }
 
-export type ActionKind = "scout" | "hunt" | "review" | "deadend" | "finding" | "claimable" | "submitted";
+export type ActionKind =
+  | "scout"
+  | "hunt"
+  | "review"
+  | "deadend"
+  | "handoff"
+  | "council"
+  | "finding"
+  | "claimable"
+  | "submitted";
 
 export interface HuntAction {
   ts: string;
@@ -25,10 +34,35 @@ export interface ActiveSubagent {
   kind: string;
   model?: string | null;
   startedAt?: string | null;
+  target?: Target | null;
+}
+
+export interface HunterRecord {
+  total: number;
+  toReview: number;
+  deadEnds: number;
+  claimable: number;
+  submitted: number;
+  claimableUsd: number;
+  submittedUsd: number;
+  successRate: number;
+}
+
+export interface HunterMessage {
+  ts: string;
+  text: string;
+  kind: string;
+}
+
+export interface HunterThought {
+  ts: string;
+  text: string;
+  kind: string;
 }
 
 export interface Hunter {
   key: string;
+  role?: "hunter" | "coordinator";
   name: string;
   short: string;
   lane: string;
@@ -44,9 +78,44 @@ export interface Hunter {
   activeSubagents: ActiveSubagent[];
   subagentCount: number;
   lastAction: HuntAction | null;
+  lastMessage?: HunterMessage | null;
+  thought?: HunterThought | null;
   recentActions: HuntAction[];
   activity: number[];
   momentum: number;
+  record?: HunterRecord;
+}
+
+export interface Zone {
+  key: string;
+  hunterKey: string;
+  label: string;
+  short: string;
+  domains: string[];
+  color: string;
+  centerDeg: number;
+  focus: string | null;
+  active: boolean;
+  record: HunterRecord;
+}
+
+export interface CouncilFinding {
+  key: string;
+  id: number | null;
+  title: string;
+  hunterKey: string | null;
+  reason: string;
+  live: boolean;
+  status: string | null;
+  verdict: string | null;
+}
+
+export interface CouncilState {
+  active: boolean;
+  state: "dormant" | "convened";
+  reason: string | null;
+  findings: CouncilFinding[];
+  updatedAt: string;
 }
 
 export type SiteStatus = "to_review" | "non-claimable" | "claimable" | "submitted";
@@ -111,6 +180,7 @@ export interface HuntSummary {
   activeHunters: number;
   hunterCount: number;
   activeSubagents: number;
+  councilActive?: boolean;
 }
 
 export interface HuntSnapshot {
@@ -120,6 +190,9 @@ export interface HuntSnapshot {
   seq: number;
   status: { t3: ConnStatus; tracker: ConnStatus };
   hunters: Hunter[];
+  coordinator?: Hunter | null;
+  zones?: Zone[];
+  council?: CouncilState;
   sites: Site[];
   summary: HuntSummary;
   events: HuntEvent[];

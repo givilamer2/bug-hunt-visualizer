@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { HuntEngine } from "../server/engine.mjs";
+import { HuntEngine, buildZones, deriveCouncil, hunterRecord } from "../server/engine.mjs";
 
 function makeConfig() {
   return {
@@ -228,6 +228,174 @@ test("engine seeds events, tracks live actions, dedupes started/completed comman
   assert.equal(snap.events.at(-1).target.key, "finding:156");
   assert.match(snap.events.at(-1).label, /Dead end confirmed: #156/);
   assert.equal(snap.summary.google.deadEnds, 2);
+});
+
+test("hunter record, zones and council gating reflect tracker state", () => {
+  const config = makeConfig();
+  const bugs = [
+    { id: 180, status: "to_review", title: "Pending #180", hunterKey: "google2", archive: false, estimateUsd: 500 },
+    { id: 179, status: "non-claimable", title: "Dead #179", hunterKey: "original", archive: false, estimateUsd: 0 },
+    { id: 1, status: "claimable", title: "Archive claimable", hunterKey: "archive", archive: true, estimateUsd: 250 },
+  ];
+  assert.equal(hunterRecord(bugs, "google2").total, 1);
+  assert.equal(hunterRecord(bugs, "google2").toReview, 1);
+  assert.equal(hunterRecord(bugs, "original").deadEnds, 1);
+  assert.equal(hunterRecord(bugs, "archive").total, 0);
+
+  const zones = buildZones(config.hunters, [{ key: "original", status: "running", focus: { label: "#179" } }, { key: "google2", status: "running", focus: { label: "#180" } }], bugs);
+  assert.equal(zones[0].label, "Cloud OSS & DevTools");
+  assert.equal(zones[1].label, "Chrome Extensions");
+  assert.equal(zones[1].record.total, 1);
+  assert.equal(zones[1].centerDeg, -45);
+
+  // Archive claimable + pending to_review must NOT summon the council.
+  assert.equal(deriveCouncil(bugs, [{ key: "google2", status: "running", phase: "hunting", focus: { findingId: 180 } }]).active, false);
+  // A live review on a finding DOES summon the council.
+  const live = deriveCouncil(bugs, [
+    { key: "google2", status: "running", phase: "review", focus: { findingId: 180 }, activeSubagents: [] },
+  ]);
+  assert.equal(live.active, true);
+  assert.equal(live.findings[0].id, 180);
+  assert.equal(live.findings[0].reason, "council-review");
+  // A claimable Google finding summons the council too.
+  const claimable = deriveCouncil(
+    [{ id: 181, status: "claimable", claimable: "yes", councilVerdict: "PASS", title: "Good #181", hunterKey: "google2", archive: false }],
+    [],
+  );
+  assert.equal(claimable.active, true);
+  assert.equal(claimable.findings[0].reason, "claimable");
+});
+
+test("engine polls coordinator, exposes zones and convenes council on live review", async () => {
+  let nowMs = Date.parse("2026-12-28T10:00:10Z");
+  const config = {
+    ...makeConfig(),
+    coordinator: {
+      key: "coordinator",
+      role: "coordinator",
+      name: "Bug Bounty Coordinator",
+      short: "COORDINATOR",
+      lane: "Coordinator",
+      threadId: "thread:c",
+      color: "#e8dcff",
+    },
+  };
+  const projections = new Map([
+    [
+      "thread:a",
+      makeProjection("thread:a", [
+        wrapper(
+          {
+            id: "cmd1",
+            threadId: "thread:a",
+            type: "command_execution",
+            status: "completed",
+            exitCode: 0,
+            input: "ls google-bbp/to_review/0156-gdc_bug",
+            completedAt: "2026-12-28T09:59:00Z",
+          },
+          1,
+        ),
+      ]),
+    ],
+    ["thread:b", makeProjection("thread:b", [])],
+    [
+      "thread:c",
+      makeProjection("thread:c", [
+        wrapper(
+          {
+            id: "coord1",
+            threadId: "thread:c",
+            type: "command_execution",
+            status: "completed",
+            exitCode: 0,
+            input: "python3 bug-tracker/tracker_db.py status-set --id 156 finalized",
+            completedAt: "2026-12-28T09:59:30Z",
+          },
+          1,
+        ),
+        wrapper(
+          {
+            id: "coord2",
+            threadId: "thread:c",
+            type: "assistant_message",
+            status: "completed",
+            text: "Message to hunter #2 about #175 verification status.",
+            completedAt: "2026-12-28T09:59:45Z",
+          },
+          2,
+        ),
+      ]),
+    ],
+  ]);
+  const engine = new HuntEngine({
+    config,
+    t3Client: { async getThreadProjections() { return projections; } },
+    fetchTracker: async () => trackerData(),
+    now: () => nowMs,
+    logger: { error() {} },
+  });
+  await engine.pollTracker();
+  await engine.pollT3();
+  let snap = engine.getSnapshot();
+  assert.ok(snap.coordinator);
+  assert.equal(snap.coordinator.role, "coordinator");
+  assert.equal(snap.coordinator.key, "coordinator");
+  assert.match(snap.coordinator.lastAction.label, /Messaging/);
+  assert.equal(snap.zones.length, 2);
+  assert.equal(snap.zones[0].label, "Cloud OSS & DevTools");
+  assert.equal(snap.zones[1].label, "Chrome Extensions");
+  assert.equal(snap.hunters[0].record.total, 1);
+  assert.equal(snap.hunters[1].record.total, 1);
+  assert.equal(snap.hunters[1].record.deadEnds, 1);
+  assert.equal(snap.council.active, false);
+  assert.equal(snap.coordinator.thought.text.includes("Message to hunter"), true);
+
+  // Reviewing an old non-claimable package must NOT convene the council.
+  nowMs += 3000;
+  projections.get("thread:b").visibleTurnItems.push(
+    wrapper(
+      {
+        id: "cmd-review-dead",
+        threadId: "thread:b",
+        type: "command_execution",
+        status: "completed",
+        exitCode: 0,
+        input: "cat google-bbp/non-claimable/0175-perfetto_bug/bounty-review.md",
+        completedAt: new Date(nowMs).toISOString(),
+        updatedAt: new Date(nowMs).toISOString(),
+      },
+      1,
+    ),
+  );
+  await engine.pollT3();
+  snap = engine.getSnapshot();
+  assert.equal(snap.council.active, false);
+
+  // Hunter enters live council review on an open to_review finding -> council convenes and emits a visible event.
+  nowMs += 3000;
+  projections.get("thread:a").visibleTurnItems.push(
+    wrapper(
+      {
+        id: "cmd-review",
+        threadId: "thread:a",
+        type: "command_execution",
+        status: "completed",
+        exitCode: 0,
+        input: "cat google-bbp/to_review/0156-gdc_bug/bounty-review.md",
+        completedAt: new Date(nowMs).toISOString(),
+        updatedAt: new Date(nowMs).toISOString(),
+      },
+      2,
+    ),
+  );
+  await engine.pollT3();
+  snap = engine.getSnapshot();
+  assert.equal(snap.council.active, true);
+  assert.equal(snap.council.findings[0].id, 156);
+  assert.equal(snap.council.findings[0].title, "TOCTOU in Distributed Cloud Node");
+  assert.equal(snap.events.at(-1).kind, "council");
+  assert.match(snap.events.at(-1).label, /Council convened for #156/);
 });
 
 test("engine reports a degraded state when T3 is unreachable", async () => {
