@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#04070f" />
+    <meta name="description" content="Live 3D view of the bug bounty hunters working their leads." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>The Hunt — Live Bug Bounty Recon</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="3D map of the bug bounty hunting landscape"></canvas>
+      <div id="overlay" class="overlay" aria-hidden="true"></div>
+
+      <header class="masthead">
+        <div class="brand">
+          <h1>The Hunt</h1>
+          <p class="brand-sub">Live bug bounty recon</p>
+        </div>
+        <div class="conn-line" id="conn-line" role="status" aria-live="polite">
+          <span class="conn-dot" id="conn-dot"></span>
+          <span id="conn-text">Connecting to T3…</span>
+        </div>
+      </header>
+
+      <div class="warning-banner" id="warning-banner" role="status" hidden></div>
+
+      <aside class="side-panel" id="side-panel" aria-label="Hunters and live activity">
+        <div class="summary" id="summary">
+          <div class="summary-cell">
+            <span class="summary-value" id="stat-review">–</span>
+            <span class="summary-label">Open hunts</span>
+          </div>
+          <div class="summary-cell">
+            <span class="summary-value" id="stat-dead">–</span>
+            <span class="summary-label">Dead ends</span>
+          </div>
+          <div class="summary-cell">
+            <span class="summary-value" id="stat-claimable">–</span>
+            <span class="summary-label">Claimable</span>
+          </div>
+          <div class="summary-cell">
+            <span class="summary-value" id="stat-submitted">–</span>
+            <span class="summary-label">Submitted</span>
+          </div>
+        </div>
+        <p class="summary-foot" id="summary-foot">Reading tracker…</p>
+
+        <div class="panel-heading">
+          <h2>Hunters</h2>
+          <span id="subagent-total">0 subagents running</span>
+        </div>
+        <div class="roster" id="roster"></div>
+
+        <div class="panel-heading activity-heading">
+          <h2>Recent activity</h2>
+          <span id="tracker-status">Tracker synced</span>
+        </div>
+        <ol class="activity-list" id="activity-list"></ol>
+      </aside>
+
+      <section class="inspector" id="inspector" hidden aria-live="polite"></section>
+
+      <div class="legend" id="legend" aria-label="Legend">
+        <span class="legend-item"><i class="glyph glyph-scout"></i>Scouting</span>
+        <span class="legend-item"><i class="glyph glyph-hunt"></i>Hunting</span>
+        <span class="legend-item"><i class="glyph glyph-review"></i>Review</span>
+        <span class="legend-item"><i class="glyph glyph-dead"></i>Dead end</span>
+        <span class="legend-item"><i class="glyph glyph-claim"></i>Claimable</span>
+        <span class="legend-item"><i class="glyph glyph-submit"></i>Submitted</span>
+        <span class="legend-item legend-muted"><i class="glyph glyph-bug"></i>Active bug</span>
+      </div>
+
+      <div class="ticker" id="ticker" aria-live="off">
+        <span class="ticker-time" id="ticker-time"></span>
+        <span class="ticker-text" id="ticker-text">Waiting for the next move…</span>
+      </div>
+
+      <div class="camera-controls" aria-label="Camera controls">
+        <div class="camera-buttons">
+          <button type="button" id="btn-auto" class="control-button">Auto tour</button>
+          <button type="button" id="btn-overview" class="control-button">Overview</button>
+        </div>
+        <p class="camera-hint" id="camera-hint">Drag to orbit · scroll to zoom</p>
+      </div>
+
+      <div class="boot" id="boot">
+        <div class="boot-inner">
+          <h2>The Hunt</h2>
+          <p id="boot-text">Reading live T3 activity…</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
