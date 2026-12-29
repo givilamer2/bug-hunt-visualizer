@@ -321,6 +321,8 @@ export class HuntEngine {
     this.timers = [];
     this.t3InFlight = false;
     this.trackerInFlight = false;
+    this.lastViewerAt = 0;
+    this.lastT3PollAt = 0;
     this.lastT3ErrorLog = 0;
     this.lastTrackerErrorLog = 0;
   }
@@ -328,7 +330,7 @@ export class HuntEngine {
   async start() {
     await Promise.allSettled([this.pollTracker(), this.pollT3()]);
     const t3Timer = setInterval(() => {
-      void this.pollT3();
+      if (this.shouldPollT3()) void this.pollT3();
     }, this.config.t3PollMs);
     const trackerTimer = setInterval(() => {
       void this.pollTracker();
@@ -339,6 +341,26 @@ export class HuntEngine {
   stop() {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
+  }
+
+  isViewerActive(nowMs = this.now()) {
+    return this.lastViewerAt > 0 && nowMs - this.lastViewerAt < this.config.t3ViewerActiveMs;
+  }
+
+  shouldPollT3(nowMs = this.now()) {
+    if (this.isViewerActive(nowMs)) return true;
+    if (this.config.t3IdlePollMs > 0) {
+      return nowMs - this.lastT3PollAt >= this.config.t3IdlePollMs;
+    }
+    return false;
+  }
+
+  noteViewer() {
+    const nowMs = this.now();
+    this.lastViewerAt = nowMs;
+    if (!this.t3InFlight && nowMs - this.lastT3PollAt >= this.config.t3PollMs) {
+      void this.pollT3();
+    }
   }
 
   logError(kind, error) {
@@ -483,6 +505,7 @@ export class HuntEngine {
     if (this.t3InFlight) return;
     this.t3InFlight = true;
     const started = this.now();
+    this.lastT3PollAt = started;
     this.t3Status.lastAttempt = new Date(started).toISOString();
     try {
       if (!this.config.hunters.length) throw new Error("no hunters configured");
@@ -620,6 +643,7 @@ export class HuntEngine {
     const trackerLastOk = this.trackerStatus.lastOk;
     const t3StaleAfter = Math.max(20_000, this.config.t3PollMs * 4);
     const trackerStaleAfter = Math.max(60_000, this.config.trackerPollMs * 3);
+    const viewerActive = this.isViewerActive(now);
     return {
       t3: {
         ok: Boolean(this.t3Status.ok && t3LastOk && ageMs(t3LastOk) <= t3StaleAfter),
@@ -630,6 +654,8 @@ export class HuntEngine {
         ageMs: ageMs(t3LastOk),
         pollMs: this.config.t3PollMs,
         stale: Boolean(!t3LastOk || ageMs(t3LastOk) > t3StaleAfter),
+        viewerActive,
+        idlePaused: !viewerActive && this.config.t3IdlePollMs === 0,
       },
       tracker: {
         ok: Boolean(this.trackerStatus.ok && trackerLastOk && ageMs(trackerLastOk) <= trackerStaleAfter),

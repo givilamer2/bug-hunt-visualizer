@@ -19,6 +19,11 @@ function positiveInt(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function nonNegativeInt(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function loadHunters(env) {
   let parsed = [];
   const raw = (env.HUNTERS_JSON || "").trim();
@@ -97,6 +102,8 @@ export function loadConfig(env = process.env) {
     t3BaseUrl: String(env.T3_BASE_URL || "http://127.0.0.1:3773").replace(/\/+$/, ""),
     t3Token,
     t3PollMs: positiveInt(env.T3_POLL_MS, 4000),
+    t3ViewerActiveMs: positiveInt(env.T3_VIEWER_ACTIVE_MS, 60000),
+    t3IdlePollMs: nonNegativeInt(env.T3_IDLE_POLL_MS, 0),
     t3TimeoutMs: positiveInt(env.T3_TIMEOUT_MS, 15000),
     trackerUrl: String(
       env.TRACKER_URL || "http://bug-tracker.bug-tracker.svc.cluster.local/api/data",

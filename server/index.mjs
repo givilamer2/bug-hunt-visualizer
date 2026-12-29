@@ -137,6 +137,7 @@ const server = http.createServer((req, res) => {
     return sendText(res, 200, "ok\n");
   }
   if (pathname === "/api/hunt") {
+    engine.noteViewer();
     return sendJson(res, 200, engine.getSnapshot());
   }
   if (pathname === "/api/status") {
@@ -179,7 +180,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(config.port, config.host, () => {
   console.log(
-    `[hunt] listening on http://${config.host}:${config.port} (t3 poll ${config.t3PollMs}ms, tracker poll ${config.trackerPollMs}ms, hunters ${config.hunters.length})`,
+    `[hunt] listening on http://${config.host}:${config.port} (t3 poll ${config.t3PollMs}ms, viewer active ${config.t3ViewerActiveMs}ms, idle poll ${config.t3IdlePollMs}ms, tracker poll ${config.trackerPollMs}ms, hunters ${config.hunters.length})`,
   );
 });
 

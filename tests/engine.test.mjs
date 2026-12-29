@@ -414,3 +414,173 @@ test("engine reports a degraded state when T3 is unreachable", async () => {
   assert.equal(snap.status.tracker.ok, true);
   assert.equal(snap.hunters.length, 2);
 });
+
+test("viewer-gated polling seeds on boot and pauses T3 while idle", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let nowMs = Date.parse("2026-12-28T10:00:10Z");
+  let t3Calls = 0;
+  const config = { ...makeConfig(), t3ViewerActiveMs: 60000, t3IdlePollMs: 0 };
+  const engine = new HuntEngine({
+    config,
+    t3Client: {
+      async getThreadProjections() {
+        t3Calls += 1;
+        return new Map();
+      },
+    },
+    fetchTracker: async () => trackerData(),
+    now: () => nowMs,
+    logger: { error() {} },
+  });
+  try {
+    await engine.start();
+    assert.equal(t3Calls, 1, "boot seed poll runs once");
+    assert.equal(engine.isViewerActive(), false);
+    assert.equal(engine.shouldPollT3(), false);
+    let snap = engine.getSnapshot();
+    assert.equal(snap.status.t3.viewerActive, false);
+    assert.equal(snap.status.t3.idlePaused, true);
+
+    for (let i = 0; i < 5; i += 1) {
+      nowMs += config.t3PollMs;
+      t.mock.timers.tick(config.t3PollMs);
+      await Promise.resolve();
+    }
+    assert.equal(t3Calls, 1, "idle timer ticks must not poll T3");
+    snap = engine.getSnapshot();
+    assert.equal(snap.status.t3.idlePaused, true);
+  } finally {
+    engine.stop();
+  }
+});
+
+test("noteViewer wakes stale T3 polling immediately and keeps timer polls active", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let nowMs = Date.parse("2026-12-28T10:00:10Z");
+  let t3Calls = 0;
+  const config = { ...makeConfig(), t3ViewerActiveMs: 60000, t3IdlePollMs: 0 };
+  const engine = new HuntEngine({
+    config,
+    t3Client: {
+      async getThreadProjections() {
+        t3Calls += 1;
+        return new Map();
+      },
+    },
+    fetchTracker: async () => trackerData(),
+    now: () => nowMs,
+    logger: { error() {} },
+  });
+  try {
+    await engine.start();
+    assert.equal(t3Calls, 1);
+
+    nowMs += config.t3PollMs;
+    engine.noteViewer();
+    await Promise.resolve();
+    assert.equal(t3Calls, 2, "noteViewer triggers an immediate poll when stale");
+    let snap = engine.getSnapshot();
+    assert.equal(snap.status.t3.viewerActive, true);
+    assert.equal(snap.status.t3.idlePaused, false);
+    assert.equal(engine.shouldPollT3(), true);
+
+    nowMs += config.t3PollMs;
+    t.mock.timers.tick(config.t3PollMs);
+    await Promise.resolve();
+    assert.equal(t3Calls, 3, "timer ticks poll while a viewer is active");
+
+    engine.noteViewer();
+    await Promise.resolve();
+    assert.equal(t3Calls, 3, "noteViewer does not poll again within t3PollMs");
+  } finally {
+    engine.stop();
+  }
+});
+
+test("T3 polling pauses again after t3ViewerActiveMs with no viewers", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let nowMs = Date.parse("2026-12-28T10:00:10Z");
+  let t3Calls = 0;
+  const config = { ...makeConfig(), t3ViewerActiveMs: 60000, t3IdlePollMs: 0 };
+  const engine = new HuntEngine({
+    config,
+    t3Client: {
+      async getThreadProjections() {
+        t3Calls += 1;
+        return new Map();
+      },
+    },
+    fetchTracker: async () => trackerData(),
+    now: () => nowMs,
+    logger: { error() {} },
+  });
+  try {
+    await engine.start();
+    nowMs += config.t3PollMs;
+    engine.noteViewer();
+    await Promise.resolve();
+    assert.equal(t3Calls, 2);
+
+    nowMs += config.t3ViewerActiveMs;
+    assert.equal(engine.isViewerActive(), false);
+    assert.equal(engine.shouldPollT3(), false);
+    const snap = engine.getSnapshot();
+    assert.equal(snap.status.t3.viewerActive, false);
+    assert.equal(snap.status.t3.idlePaused, true);
+
+    for (let i = 0; i < 3; i += 1) {
+      nowMs += config.t3PollMs;
+      t.mock.timers.tick(config.t3PollMs);
+      await Promise.resolve();
+    }
+    assert.equal(t3Calls, 2, "polling pauses once the viewer window expires");
+  } finally {
+    engine.stop();
+  }
+});
+
+test("T3 idle polling honors t3IdlePollMs when configured above zero", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let nowMs = Date.parse("2026-12-28T10:00:10Z");
+  let t3Calls = 0;
+  const config = { ...makeConfig(), t3ViewerActiveMs: 60000, t3IdlePollMs: 9000 };
+  const engine = new HuntEngine({
+    config,
+    t3Client: {
+      async getThreadProjections() {
+        t3Calls += 1;
+        return new Map();
+      },
+    },
+    fetchTracker: async () => trackerData(),
+    now: () => nowMs,
+    logger: { error() {} },
+  });
+  try {
+    await engine.start();
+    assert.equal(t3Calls, 1);
+    assert.equal(engine.shouldPollT3(), false);
+    let snap = engine.getSnapshot();
+    assert.equal(snap.status.t3.viewerActive, false);
+    assert.equal(snap.status.t3.idlePaused, false);
+
+    for (let i = 0; i < 2; i += 1) {
+      nowMs += config.t3PollMs;
+      t.mock.timers.tick(config.t3PollMs);
+      await Promise.resolve();
+    }
+    assert.equal(t3Calls, 1, "idle polling waits for t3IdlePollMs");
+
+    nowMs += config.t3PollMs;
+    t.mock.timers.tick(config.t3PollMs);
+    await Promise.resolve();
+    assert.equal(t3Calls, 2, "idle polling runs once t3IdlePollMs has elapsed");
+
+    nowMs += config.t3PollMs;
+    t.mock.timers.tick(config.t3PollMs);
+    await Promise.resolve();
+    assert.equal(t3Calls, 2, "idle polling does not run on every t3PollMs tick");
+  } finally {
+    engine.stop();
+  }
+});
